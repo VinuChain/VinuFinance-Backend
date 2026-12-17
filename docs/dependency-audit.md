@@ -50,7 +50,7 @@ tests can run.
 | Hardhat `solc>tmp` | 0.2.7 | compile and compiler alignment |
 | Hardhat `adm-zip` | 0.6.1 | compile and deployment rehearsal |
 | Hardhat Verify `undici` | 6.28.1 | network registration check |
-| Ethers provider `ws` | 8.21.3 | Hardhat and reconciler suites |
+| Ethers provider `ws` | 8.23.3 | Hardhat and reconciler suites |
 
 The lockfile also pins patched `cookie`, `diff`, `uuid`, `pbkdf2` (3.1.7), and affected `bn.js`
 paths. Runtime code uses HTTP RPC and does not expose WebSocket, ZIP, or compiler
