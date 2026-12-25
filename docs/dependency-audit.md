@@ -14,7 +14,7 @@ To refresh this section:
    `lowerSeverity` in the "Audit full dependency graph" step of the
    `dependency-audit` CI job.
 2. Take the dependents from `yarn why <package>` after an install. `yarn audit`
-   may list only some of the paths.
+   lists only some of the paths. For example, it omits `secp256k1` for `elliptic`.
 
 | Package | Findings | Affected version: needed by | Patched release |
 | --- | --- | --- | --- |
