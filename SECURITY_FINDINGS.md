@@ -147,8 +147,8 @@ yarn test:foundry
 ## Non-zero reward coefficient (audit finding T1)
 
 The inherited core suite historically ran with `REWARD_COEFFICIENT='0'`, so the
-reward *amounts* were always zero across the ~150 share-array edge-case tests.
-`test/pool.spec.ts` now reads the coefficient from the `REWARD_COEFFICIENT` env var
-(default `'0'`), and CI runs the suite twice (0 and `1e15`). Most of these tests
-still request no reward in the second run, because they add liquidity at time 0
-([#47](https://github.com/VinuChain/VinuFinance-Backend/issues/47)).
+pools that use this default never requested a reward. `test/pool.spec.ts` now reads
+the coefficient from the `REWARD_COEFFICIENT` env var (default `'0'`), and CI runs
+the suite twice (0 and `1e15`). Few of these pools request a reward in the second
+run either: they get their first liquidity at time 0, and BasePool counts no reward
+time from there ([#47](https://github.com/VinuChain/VinuFinance-Backend/issues/47)).

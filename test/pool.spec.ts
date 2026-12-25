@@ -60,8 +60,9 @@ const CONTROLLER_LOCK_PERIOD = 10
 // Reward coefficient for the core suite. Defaults to '0' (the historical value
 // the inherited MYSO core suite was written against; see audit finding T1).
 // Override via REWARD_COEFFICIENT env var, e.g. REWARD_COEFFICIENT=1000000000000000
-// (1e15). The suite's own equality assertions reference this same constant. Most
-// tests still request no reward then, because they add liquidity at time 0 (#47).
+// (1e15). The suite's own equality assertions reference this same constant. Few of
+// the pools that use it request a reward even then: they get their first liquidity
+// at time 0, and BasePool counts no reward time from there (#47).
 const REWARD_COEFFICIENT = process.env.REWARD_COEFFICIENT ?? '0'
 
 const POOL_CONSTRUCTOR_ARGS_ABI = [
