@@ -131,6 +131,10 @@ jobs:
           set -e
           node scripts/audit_gate.js "$RUNNER_TEMP/yarn-audit-full.jsonl" full
 
+      # Last, so a failure here cannot skip the audits.
+      - name: Test the legacy reconciler (fake RPC, no network)
+        run: yarn test:reconcile:legacy
+
   # Security invariant / property tests for the reward bookkeeping (Foundry).
   # forge-std is installed explicitly here (it is gitignored, not vendored) so
   # the harness is reproducible on a clean runner.

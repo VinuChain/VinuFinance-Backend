@@ -10,6 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import timers from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -28,15 +29,28 @@ const EXPLORER_PAGE_SIZE_CAP = 100;
 const EXPLORER_MAX_PAGES = 16;
 const EXPLORER_MAX_TRANSACTIONS = 1_000;
 const EXPLORER_TIMEOUT_MS = 10_000;
+// HTTP 429, 5xx and timeouts are retried after 1, 2 and 4 seconds plus jitter, or
+// after Retry-After. These waits count against the analytics time budget.
+const EXPLORER_MAX_ATTEMPTS = 4;
+const EXPLORER_BACKOFF_MS = 1_000;
+const EXPLORER_MAX_WAIT_MS = 30_000;
 const EXPLORER_MAX_RESPONSE_BYTES = 2_000_000;
 // Pool/controller calls are short, but the fixed address inventory includes
 // one contract-creation transaction whose init code is ~26 KB.
 const EXPLORER_MAX_RAW_INPUT_BYTES = 64 * 1024;
 const ANALYTICS_MAX_REQUESTS = 2_000;
 const ANALYTICS_TIMEOUT_MS = 120_000;
+const RPC_TIMEOUT_MS = 20_000;
+// Total time for all RPC reads, waits included. It must stay well inside the
+// workflow's 30-minute job timeout, so the script can report its own failure.
+const RPC_TOTAL_MS = 15 * 60_000;
+// The public RPC answers HTTP 429 when it limits requests. Without Retry-After
+// the waits are 1, 2, 4, 8, 16, 32 and 60 seconds, plus up to 25% jitter.
+const RPC_MAX_ATTEMPTS = 8;
+const RPC_BACKOFF_MS = 1_000;
+const RPC_MAX_BACKOFF_MS = 60_000;
 const UINT256_MAX_DECIMAL = ((1n << 256n) - 1n).toString();
 const PRODUCTION_EXPLORER_ORIGIN = "https://mainnet.vinuexplorer.org";
-const EXPLORER_RESULT_VALUES = new Set(["success", "error", "failed", "reverted", "awaiting_internal_transactions", "pending"]);
 const NEW_SUB_POOL_INTERFACE = new ethersUtils.Interface([
   "event NewSubPool(address loanCcyToken,address collCcyToken,uint256 loanTenor,uint256 maxLoanPerColl,uint256 r1,uint256 r2,uint256 liquidityBnd1,uint256 liquidityBnd2,uint256 minLoan,uint256 creatorFee,address poolController,uint96 rewardCoefficient)",
 ]);
@@ -46,6 +60,8 @@ const LP_INTERFACE = new ethersUtils.Interface([
   "function getLpInfo(address) view returns (uint32 fromLoanIdx,uint32 earliestRemove,uint32 currSharePtr,uint256[] sharesOverTime,uint256[] loanIdxsWhereSharesChanged)",
 ]);
 const ADD_LIQUIDITY_TOPIC = LP_INTERFACE.getEventTopic("AddLiquidity");
+const TRANSFER_INTERFACE = new ethersUtils.Interface(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
+const TRANSFER_TOPIC = TRANSFER_INTERFACE.getEventTopic("Transfer");
 const ANALYTICS_POOL_INTERFACE = new ethersUtils.Interface([
   "function borrow(address,uint128,uint128,uint128,uint256,uint256)",
   "function repay(uint256,address)",
@@ -173,15 +189,21 @@ function validTokenDecimals(value) {
   return validDecimal(value) && value.length <= 3 && Number(value) <= 255;
 }
 
-function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs = ANALYTICS_TIMEOUT_MS) {
+// waitedMs reports the time spent waiting out RPC rate limits. The RPC client
+// limits those waits itself, so they do not count against this budget.
+function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs = ANALYTICS_TIMEOUT_MS, waitedMs = () => 0) {
   if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("Analytics request budget must be a positive integer");
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error("Analytics time budget must be a positive integer");
-  return { startedAt: Date.now(), requests: 0, maxRequests, timeoutMs };
+  return { startedAt: Date.now() - waitedMs(), requests: 0, maxRequests, timeoutMs, waitedMs };
+}
+
+function assertAnalyticsTime(budget, nextWaitMs = 0) {
+  if (budget && Date.now() + nextWaitMs - budget.waitedMs() - budget.startedAt >= budget.timeoutMs) throw new Error(`Analytics request budget exceeded ${budget.timeoutMs}ms`);
 }
 
 function consumeAnalyticsBudget(budget) {
   if (!budget) return;
-  if (Date.now() - budget.startedAt >= budget.timeoutMs) throw new Error(`Analytics request budget exceeded ${budget.timeoutMs}ms`);
+  assertAnalyticsTime(budget);
   budget.requests += 1;
   if (budget.requests > budget.maxRequests) throw new Error(`Analytics request budget exceeded ${budget.maxRequests} requests`);
 }
@@ -200,7 +222,8 @@ function validateExplorerAddressTransaction(item, index) {
   if (!isPlainObject(item)) throw new Error(`${label} must be an object`);
   if (!validHash(item.hash)) throw new Error(`${label}.hash is invalid`);
   if (!validHex(item.raw_input) || Buffer.byteLength(item.raw_input, "utf8") > EXPLORER_MAX_RAW_INPUT_BYTES) throw new Error(`${label}.raw_input is invalid or oversized`);
-  if (!Number.isSafeInteger(item.block_number) || item.block_number < 0) throw new Error(`${label}.block_number is invalid`);
+  // A pending or dropped transaction has no block. Its receipt decides.
+  if (item.block_number !== null && (!Number.isSafeInteger(item.block_number) || item.block_number < 0)) throw new Error(`${label}.block_number is invalid`);
   if (!isPlainObject(item.from) || !ADDRESS_RE.test(item.from.hash)) throw new Error(`${label}.from.hash is invalid`);
   if (item.to !== null && item.to !== undefined && (!isPlainObject(item.to) || !ADDRESS_RE.test(item.to.hash))) throw new Error(`${label}.to.hash is invalid`);
   if (typeof item.result !== "string") throw new Error(`${label}.result is invalid`);
@@ -237,47 +260,72 @@ function validateExplorerTransferPage(payload, expectedTokenDecimals) {
 }
 
 class ExplorerClient {
-  constructor(url, timeoutMs = EXPLORER_TIMEOUT_MS, fetchImpl = globalThis.fetch) {
+  constructor(url, { timeoutMs = EXPLORER_TIMEOUT_MS, fetchImpl = globalThis.fetch, stats = { requests: 0, retries: 0, waitedMs: 0 } } = {}) {
     this.baseUrl = safeExplorerApiUrl(url);
     this.timeoutMs = timeoutMs;
     if (typeof fetchImpl !== "function") throw new Error("Explorer API fetch is unavailable");
     this.fetchImpl = fetchImpl;
+    this.stats = stats;
   }
 
-  async request(path, query = {}) {
+  // Returns { value }, or { problem } when a retry may help.
+  async attempt(url, retryNotFound) {
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    try {
+      const response = await this.fetchImpl(url, { headers: { accept: "application/json" }, signal });
+      if (!response?.ok) {
+        response?.body?.cancel().catch(() => {});
+        const problem = `Explorer HTTP ${response?.status ?? "unknown"}`;
+        if (response?.status !== 429 && !(response?.status >= 500) && !(retryNotFound && response?.status === 404)) throw new Error(problem);
+        return { problem, waitMs: retryAfterMs(response.headers.get("retry-after")) };
+      }
+      const body = await response.text();
+      if (Buffer.byteLength(body, "utf8") > EXPLORER_MAX_RESPONSE_BYTES) throw new Error(`Explorer response exceeds ${EXPLORER_MAX_RESPONSE_BYTES} bytes`);
+      try {
+        return { value: JSON.parse(body) };
+      } catch (_error) {
+        throw new Error("Explorer response is not valid JSON");
+      }
+    } catch (error) {
+      if (signal.aborted) return { problem: `Explorer API timeout after ${this.timeoutMs}ms`, waitMs: 0 };
+      throw error;
+    }
+  }
+
+  async request(path, query = {}, { maxAttempts = EXPLORER_MAX_ATTEMPTS, retryNotFound = false, budget } = {}) {
     if (typeof path !== "string" || !path.startsWith("/")) throw new Error("Explorer API path must be absolute");
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const response = await this.fetchImpl(url.toString(), { headers: { accept: "application/json" }, signal: controller.signal });
-      if (!response?.ok) throw new Error(`Explorer HTTP ${response?.status ?? "unknown"}`);
-      const body = await response.text();
-      if (Buffer.byteLength(body, "utf8") > EXPLORER_MAX_RESPONSE_BYTES) throw new Error(`Explorer response exceeds ${EXPLORER_MAX_RESPONSE_BYTES} bytes`);
-      try {
-        return JSON.parse(body);
-      } catch (_error) {
-        throw new Error("Explorer response is not valid JSON");
-      }
-    } catch (error) {
-      if (error?.name === "AbortError") throw new Error(`Explorer API timeout after ${this.timeoutMs}ms`);
-      throw error;
-    } finally {
-      clearTimeout(timer);
+    for (let attempt = 1; ; attempt += 1) {
+      this.stats.requests += 1;
+      if (attempt > 1) this.stats.retries += 1;
+      const { value, problem, waitMs } = await this.attempt(url.toString(), retryNotFound);
+      if (problem === undefined) return value;
+      if (attempt >= maxAttempts) throw new Error(`${problem}, after ${attempt} attempt(s)`);
+      const pauseMs = Math.max(waitMs, backoffWithJitter(attempt, EXPLORER_BACKOFF_MS, EXPLORER_MAX_WAIT_MS));
+      if (pauseMs > EXPLORER_MAX_WAIT_MS) throw new Error(`${problem}, and the requested wait is over ${EXPLORER_MAX_WAIT_MS}ms`);
+      assertAnalyticsTime(budget, pauseMs);
+      this.stats.waitedMs += pauseMs;
+      await timers.setTimeout(pauseMs);
     }
   }
 
-  addressTransactions(address, pageParams = undefined) {
-    if (!ADDRESS_RE.test(address)) throw new Error(`Invalid Explorer address: ${address}`);
-    return this.request(`/addresses/${address}/transactions`, pageParams);
+  // The index can be a little behind the RPC, so a missing block is retried.
+  block(number, budget) {
+    return this.request(`/blocks/${number}`, {}, { retryNotFound: true, budget });
   }
 
+  addressTransactions(address, pageParams = undefined, budget = undefined) {
+    if (!ADDRESS_RE.test(address)) throw new Error(`Invalid Explorer address: ${address}`);
+    return this.request(`/addresses/${address}/transactions`, pageParams, { budget });
+  }
+
+  // One attempt: when it fails, the caller reads the RPC trace instead.
   transactionTransfers(hash, pageParams = undefined) {
     if (!validHash(hash)) throw new Error(`Invalid Explorer transaction hash: ${hash}`);
-    return this.request(`/transactions/${hash}/token-transfers`, pageParams);
+    return this.request(`/transactions/${hash}/token-transfers`, pageParams, { maxAttempts: 1 });
   }
 }
 
@@ -298,7 +346,7 @@ async function readExplorerAddressTransactions(client, address, {
     pages += 1;
     if (pages > maxPages) throw new Error(`Explorer page cap exceeded for ${address}`);
     consumeAnalyticsBudget(budget);
-    const page = validateExplorerAddressTransactionPage(await client.addressTransactions(address, pageParams));
+    const page = validateExplorerAddressTransactionPage(await client.addressTransactions(address, pageParams, budget));
     if (transactions.length + page.items.length > maxTransactions) throw new Error(`Explorer transaction cap exceeded for ${address}`);
     for (const item of page.items) {
       const hash = item.hash.toLowerCase();
@@ -392,37 +440,183 @@ function validateManifest(manifest) {
   return manifest;
 }
 
+// Retry-After is either a number of seconds or an HTTP date.
+const HTTP_DATE_RE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+function retryAfterMs(value, now = Date.now()) {
+  const text = String(value ?? "").trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1_000;
+  const date = HTTP_DATE_RE.test(text) ? Date.parse(text) : NaN;
+  return Number.isNaN(date) ? 0 : Math.max(0, date - now);
+}
+
+function backoffWithJitter(attempt, baseMs, maxMs) {
+  return Math.ceil(Math.min(baseMs * 2 ** (attempt - 1), maxMs) * (1 + Math.random() / 4));
+}
+
+// Remote text can end up in a public job log. Keep it on one line, and break the
+// markers that GitHub Actions reads as commands.
+function oneLine(value) {
+  return String(value).replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replaceAll("::", ": :").replaceAll("##[", "## [").trim().slice(0, 500);
+}
+
+const isQuantity = (value) => typeof value === "string" && /^0x[0-9a-f]+$/i.test(value);
+
+// Every RPC method this script may use, all of them reads, with a check that the
+// result can be an answer to the request. Only a receipt or a block may be null.
+const RPC_RESULT_CHECKS = {
+  eth_blockNumber: isQuantity,
+  eth_call: validHex,
+  eth_chainId: isQuantity,
+  eth_getBlockByNumber: (result, [number]) => result === null
+    || (isPlainObject(result) && isQuantity(result.number) && BigInt(result.number) === BigInt(number) && isQuantity(result.timestamp) && validHash(result.hash)),
+  eth_getCode: validHex,
+  eth_getLogs: (result) => Array.isArray(result) && result.every(isPlainObject),
+  eth_getTransactionReceipt: (result, [hash]) => result === null
+    || (isPlainObject(result) && Array.isArray(result.logs) && isQuantity(result.blockNumber) && validHash(result.transactionHash) && result.transactionHash.toLowerCase() === hash.toLowerCase()),
+  trace_transaction: (result) => Array.isArray(result) && result.every(isPlainObject),
+};
+
+// A JSON-RPC error that the caller said it can handle.
+class RpcError extends Error {
+  constructor(code, message) {
+    super(`RPC ${code}: ${message}`);
+    this.code = code;
+    this.rpcMessage = message;
+  }
+}
+
+// go-vinu sends code 3 only for a revert that returned data, and its text always
+// starts with "execution reverted". Other EVM failures, a revert without data
+// included, use its default code -32000, and so do timeouts and database errors.
+// So match the texts in its core/vm/errors.go.
+const EVM_FAILURE_RE = /^(execution reverted(: .*)?|out of gas|contract creation code storage out of gas|max call depth exceeded|insufficient balance for transfer|contract address collision|max (code|initcode) size exceeded|invalid jump destination|write protection|return data out of bounds|gas uint64 overflow|invalid code: must not begin with 0xef|stack underflow \(.*\)|stack limit reached .*|invalid opcode: .*)$/s;
+const isEvmFailure = ({ code, rpcMessage }) => (code === 3 && rpcMessage.startsWith("execution reverted")) || (code === -32000 && EVM_FAILURE_RE.test(rpcMessage));
+// trie/errors.go: the node does not hold the state for the requested block.
+const isMissingTrieNode = ({ code, rpcMessage }) => code === -32000 && /^missing trie node\b/.test(rpcMessage);
+// go-vinu has no such error. Gateways in front of a node use these.
+const isRateLimit = (error) => !isEvmFailure(error) && (error.code === -32005 || error.code === 429 || /rate.?limit|too many requests/i.test(error.rpcMessage));
+
 class RpcClient {
-  constructor(url, timeoutMs = 20_000) {
+  constructor(url, {
+    timeoutMs = RPC_TIMEOUT_MS,
+    totalMs = RPC_TOTAL_MS,
+    maxAttempts = RPC_MAX_ATTEMPTS,
+    backoffMs = RPC_BACKOFF_MS,
+    fetchImpl = globalThis.fetch,
+  } = {}) {
     const parsed = new URL(url);
     if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw new Error("RPC URL must be an https/http URL without credentials");
     this.requestUrl = parsed.toString();
     this.url = safeRpcOrigin(parsed);
     this.timeoutMs = timeoutMs;
+    this.totalMs = totalMs;
+    this.deadline = Date.now() + totalMs;
+    this.maxAttempts = maxAttempts;
+    this.backoffMs = backoffMs;
+    this.fetchImpl = fetchImpl;
     this.nextId = 1;
+    this.resumeAt = 0;
+    this.waitedMs = 0;
+    this.requestsSent = 0;
+    this.http429s = 0;
+    this.rpcRateLimits = 0;
+    this.retries = 0;
+    this.failure = undefined;
+    this.stop = new AbortController();
   }
 
-  async request(method, params) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+  // The first failed read ends the run. Callers that catch request errors cannot
+  // hide it, because later requests and assertReadable() throw it again.
+  fail(message) {
+    this.failure ??= new Error(message);
+    // The rest of a pause that ends early was not waited.
+    this.waitedMs -= Math.max(0, this.resumeAt - Date.now());
+    this.resumeAt = 0;
+    this.stop.abort();
+    return this.failure;
+  }
+
+  // Counts only: this line goes to public logs.
+  summary() {
+    return `RPC requests ${this.requestsSent}, HTTP 429 answers ${this.http429s}, JSON-RPC rate limits ${this.rpcRateLimits}, retries ${this.retries}, total wait ${(this.waitedMs / 1_000).toFixed(1)}s`;
+  }
+
+  assertReadable() {
+    if (this.failure) throw this.failure;
+  }
+
+  // Requests that run in parallel share one pause, so none of them calls the
+  // endpoint before the time it asked for.
+  pauseUntil(time) {
+    if (time <= this.resumeAt) return;
+    this.waitedMs += time - Math.max(Date.now(), this.resumeAt);
+    this.resumeAt = time;
+  }
+
+  async waitForRateLimit() {
+    while (!this.failure && Date.now() < this.resumeAt) {
+      // fail() ends the wait early, and assertReadable() then reports why.
+      await timers.setTimeout(this.resumeAt - Date.now(), undefined, { signal: this.stop.signal }).catch(() => {});
+    }
+    this.assertReadable();
+  }
+
+  async post(method, body, timeoutMs) {
     try {
-      const response = await fetch(this.requestUrl, {
+      const response = await this.fetchImpl(this.requestUrl, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: this.nextId++, method, params }),
-        signal: controller.signal,
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!response.ok) throw new Error(`RPC HTTP ${response.status}`);
-      const payload = await response.json();
-      if (payload.error) throw new Error(`RPC ${payload.error.code}: ${payload.error.message}`);
-      return payload.result;
-    } finally {
-      clearTimeout(timer);
+      if (response.ok) return { response, payload: await response.json() };
+      // The body is not needed, and failing to discard it changes nothing.
+      response.body?.cancel().catch(() => {});
+      return { response };
+    } catch (error) {
+      throw this.fail(`RPC ${method} could not be read: ${error.message}`);
     }
   }
 
-  call(address, signature, args, tag) {
-    return this.request("eth_call", [{ to: address, data: callData(signature, args) }, tag]);
+  // Returns a checked result, or throws and ends the run. The one exception is a
+  // JSON-RPC error that isExpected accepts: that is thrown for the caller.
+  async request(method, params, isExpected = () => false) {
+    const isValidResult = RPC_RESULT_CHECKS[method];
+    if (!isValidResult) throw this.fail(`RPC method ${method} is not on the list of reads`);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: this.nextId++, method, params });
+    for (let attempt = 1; ; attempt += 1) {
+      await this.waitForRateLimit();
+      const remainingMs = this.deadline - Date.now();
+      if (remainingMs <= 0) throw this.fail(`RPC reads exceeded the total limit of ${this.totalMs}ms`);
+      this.requestsSent += 1;
+      if (attempt > 1) this.retries += 1;
+      const { response, payload } = await this.post(method, body, Math.min(this.timeoutMs, remainingMs));
+      let limit;
+      if (response.status === 429) {
+        this.http429s += 1;
+        limit = "RPC HTTP 429";
+      } else if (!response.ok) {
+        throw this.fail(`RPC HTTP ${response.status}`);
+      } else if (isPlainObject(payload) && Number.isInteger(payload.error?.code)) {
+        const error = new RpcError(payload.error.code, String(payload.error.message ?? ""));
+        if (!isRateLimit(error)) throw isExpected(error) ? error : this.fail(`${error.message} (${method})`);
+        this.rpcRateLimits += 1;
+        limit = error.message;
+      } else if (isPlainObject(payload) && (payload.error ?? null) === null && isValidResult(payload.result, params)) {
+        return payload.result;
+      } else {
+        throw this.fail(`RPC ${method} returned an invalid answer`);
+      }
+      if (attempt >= this.maxAttempts) throw this.fail(`${limit}: still rate limited after ${attempt} attempts of ${method}`);
+      const resumeAt = Date.now() + Math.max(backoffWithJitter(attempt, this.backoffMs, RPC_MAX_BACKOFF_MS), retryAfterMs(response.headers.get("retry-after")));
+      if (resumeAt >= this.deadline) throw this.fail(`${limit}: the next retry of ${method} would exceed the total limit of ${this.totalMs}ms`);
+      this.pauseUntil(resumeAt);
+    }
+  }
+
+  call(address, signature, args, tag, isExpected) {
+    return this.request("eth_call", [{ to: address, data: callData(signature, args) }, tag], isExpected);
   }
 }
 
@@ -832,9 +1026,10 @@ async function simulateLpExit(rpc, owner, poolAddress, currentShares, earliestRe
         { type: "address", value: owner },
         { type: "uint128", value: currentShares },
       ]),
-    }, tag]);
+    }, tag], isEvmFailure);
     return { status: "SUCCESS", error: undefined };
   } catch (error) {
+    if (!(error instanceof RpcError)) throw error;
     addFinding(findings, "error", "FULL_EXIT_SIMULATION_FAILED", scope, "successful owner full exit", error.message);
     return { status: "REVERTED", error: error.message };
   }
@@ -1093,6 +1288,7 @@ function analyticsSource(manifest, block, retrievedAt) {
     api: "VinuExplorer v2 address transaction index",
     apiBaseUrl,
     endpoints: [
+      "/blocks/{number}",
       "/addresses/{address}/transactions",
       "/transactions/{hash}/token-transfers",
     ],
@@ -1102,7 +1298,7 @@ function analyticsSource(manifest, block, retrievedAt) {
     fixedAddresses: [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)],
     assumptions: [
       "Address pages were schema-validated and exhausted through the resolved retrieval block.",
-      "Only successful transactions are used for calldata analytics; failed transactions remain explicitly counted and excluded.",
+      "Only successful transactions are used for calldata analytics; failed transactions, confirmed by their receipts, remain explicitly counted and excluded.",
       "Integer token amounts retain the token contract decimals from the RPC manifest; no cross-token TVL conversion is implied.",
       "RPC state, receipts, bounded logs, and eth_call values remain authoritative for on-chain balances and current loan state.",
     ],
@@ -1190,8 +1386,9 @@ function mapPoolTransactionCounts(manifest, inventories) {
 
 async function readRewardSupply(rpc, controller, callTag, controllerTransactions, controllerEvents, rewardSupplyDeposits) {
   try {
-    return { value: (await readUint(rpc, controller, "rewardSupply()", [], callTag)).toString(), source: `eth_call:${callTag}` };
+    return { value: decodeWord(await rpc.call(controller, "rewardSupply()", [], callTag, isMissingTrieNode)).toString(), source: `eth_call:${callTag}` };
   } catch (primaryError) {
+    if (!(primaryError instanceof RpcError)) throw primaryError;
     // Some RPC nodes cannot serve a historical trie node for this one getter,
     // even while the rest of the snapshot reads succeed. Derive zero only
     // from the immutable constructor default plus an exhausted transaction
@@ -1249,23 +1446,79 @@ function buildLiquidityAnalytics(manifest, poolReports) {
   }));
 }
 
+// The address pages are complete only if the Explorer has indexed the block of this
+// report. Check that before the pages are read.
+async function assertExplorerIndexed(explorer, block, retrievalBlock, budget) {
+  consumeAnalyticsBudget(budget);
+  let indexed;
+  try {
+    indexed = await explorer.block(retrievalBlock, budget);
+  } catch (error) {
+    throw new Error(`Explorer block ${retrievalBlock} could not be read: ${error.message}`);
+  }
+  if (indexed?.height !== retrievalBlock || String(indexed.hash).toLowerCase() !== block.hash.toLowerCase()) {
+    throw new Error(`Explorer block ${retrievalBlock} does not match RPC block ${block.hash}`);
+  }
+}
+
+// Only the Explorer's "success" up to the block of this report is used as it is.
+// For every other transaction the receipt decides: the Explorer also lists later
+// and pending ones, and for failed ones it passes on any error text. Returns the
+// transactions up to that block, where all that are not "success" have failed.
+async function settleTransactions(rpc, transactions, retrievalBlock, budget) {
+  const settled = [];
+  for (const item of transactions) {
+    const inRange = item.block_number !== null && item.block_number <= retrievalBlock;
+    const succeeded = item.result.toLowerCase() === "success";
+    if (inRange && succeeded) {
+      settled.push(item);
+      continue;
+    }
+    consumeAnalyticsBudget(budget);
+    const receipt = await rpc.request("eth_getTransactionReceipt", [item.hash]);
+    if (receipt === null ? !inRange : BigInt(receipt.blockNumber) > BigInt(retrievalBlock)) continue;
+    if (receipt === null || succeeded || receipt.status !== "0x0") {
+      const actual = receipt === null ? "it has no receipt" : `its receipt has status ${receipt.status} in block ${BigInt(receipt.blockNumber)}`;
+      throw new Error(`Explorer lists transaction ${item.hash} as "${item.result}" in block ${item.block_number}, but ${actual}`);
+    }
+    settled.push(item);
+  }
+  return settled;
+}
+
+// When liquidity is added to a pool without shares, the pool sends what was left in
+// it to the Controller as revenue: exactly its minimum liquidity. Its receipt is the
+// only record of that. Any other amount from a pool has no known reason.
+async function readPoolRemainders(rpc, manifest, inventories, token, budget) {
+  const controller = manifest.contracts.controller.address;
+  let total = 0n;
+  for (const pool of manifest.pools) {
+    if (!sameAddress(manifest.tokens[pool.loanToken].address, token)) continue;
+    for (const item of successfulExplorerTransactions(inventories.get(pool.address.toLowerCase()))) {
+      const receipt = await readReceipt(rpc, item.hash, budget);
+      for (const log of receiptLogsFor(receipt, token, TRANSFER_TOPIC)) {
+        const { from, to, value } = TRANSFER_INTERFACE.parseLog(log).args;
+        const remainder = BigInt(value.toString());
+        if (sameAddress(from, pool.address) && sameAddress(to, controller) && remainder === BigInt(pool.config.minLiquidity)) total += remainder;
+      }
+    }
+  }
+  return total;
+}
+
 async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReports, controllerState, controllerEvents, lpPositions, findings, budget = createAnalyticsBudget()) {
   const retrievedAt = new Date().toISOString();
   const source = analyticsSource(manifest, block, retrievedAt);
   const addresses = [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)];
+  const { retrievalBlock } = source;
+  await assertExplorerIndexed(explorer, block, retrievalBlock, budget);
   const inventories = new Map();
   for (const address of addresses) {
     const inventory = await readExplorerAddressTransactions(explorer, address, { budget });
+    inventory.transactions = await settleTransactions(rpc, inventory.transactions, retrievalBlock, budget);
+    // Every address is a contract, so at least its creation must be listed.
+    if (!inventory.transactions.length) throw new Error(`Explorer lists no transactions for ${address}`);
     inventories.set(address.toLowerCase(), inventory);
-  }
-
-  const retrievalBlock = typeof block.number === "number" ? block.number : Number(BigInt(block.number));
-  const futureTransactions = [...inventories.values()].flatMap((inventory) => inventory.transactions.filter((item) => item.block_number > retrievalBlock));
-  if (futureTransactions.length) throw new Error(`Explorer returned ${futureTransactions.length} transaction(s) after retrieval block ${retrievalBlock}`);
-  for (const inventory of inventories.values()) {
-    for (const item of inventory.transactions) {
-      if (!EXPLORER_RESULT_VALUES.has(item.result.toLowerCase())) throw new Error(`Explorer transaction ${item.hash} has an unsupported result status`);
-    }
   }
   const controllerInventory = inventories.get(manifest.contracts.controller.address.toLowerCase());
   const controllerTransactions = successfulExplorerTransactions(controllerInventory);
@@ -1315,6 +1568,12 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
         controllerTransfer: controllerTransfer.toString(),
         transferSource: transfers.source,
       });
+    }
+    const expectedLoans = poolReports.find((item) => item.id === pool.id).loans.records.map((loan) => loan.loanIdx).join(",");
+    const recordedLoans = borrowRecords.filter((item) => item.pool === pool.id).map((item) => item.loanIdx).sort((left, right) => Number(left) - Number(right)).join(",");
+    if (recordedLoans !== expectedLoans) {
+      addFinding(findings, "error", "ANALYTICS_BORROW_RECORDS_MISMATCH", `${pool.id}.borrowRecords`, `loans ${expectedLoans || "none"}`, `loans ${recordedLoans || "none"}`);
+      throw new Error(`Borrow transactions do not match the loans of ${pool.id}`);
     }
   }
 
@@ -1387,9 +1646,11 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
     const controllerTransfers = controllerFeeTransfersByToken.get(address) ?? 0n;
     const directRevenue = directRevenueByToken.get(address) ?? 0n;
     const snapshots = snapshotCollectedByToken.get(address) ?? 0n;
-    const currentRevenue = BigInt(controllerState.revenue[key]?.currentRevenue ?? "0");
-    const knownRevenue = borrowFees + directRevenue;
+    // Anyone can deposit any token, also one that is not in the manifest.
+    const currentRevenue = BigInt(controllerState.revenue[key]?.currentRevenue ?? await readUint(rpc, manifest.contracts.controller.address, "currentRevenue(address)", [{ type: "address", value: address }], callTag));
     const grossRevenue = snapshots + currentRevenue;
+    const poolRemainders = grossRevenue > borrowFees + directRevenue ? await readPoolRemainders(rpc, manifest, inventories, address, budget) : 0n;
+    const knownRevenue = borrowFees + directRevenue + poolRemainders;
     if (controllerTransfers !== borrowFees) {
       addFinding(findings, "error", "ANALYTICS_CONTROLLER_FEE_RECONCILIATION_MISMATCH", `fees.${key}.controllerTransfer`, borrowFees, controllerTransfers);
       throw new Error(`Controller fee transfer mismatch for ${key}`);
@@ -1398,12 +1659,17 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
       addFinding(findings, "error", "ANALYTICS_REVENUE_NEGATIVE_RESIDUAL", `fees.${key}.grossRevenue`, grossRevenue, knownRevenue);
       throw new Error(`Controller revenue residual is negative for ${key}`);
     }
+    if (knownRevenue < grossRevenue) {
+      addFinding(findings, "error", "ANALYTICS_REVENUE_UNATTRIBUTED", `fees.${key}.grossRevenue`, knownRevenue, grossRevenue);
+      throw new Error(`Controller revenue has no known source for part of ${key}`);
+    }
     fees[key] = {
       token: key,
       tokenAddress: address,
       borrowFees: borrowFees.toString(),
       controllerFeeTransfers: controllerTransfers.toString(),
       directRevenue: directRevenue.toString(),
+      poolRemainders: poolRemainders.toString(),
       snapshotCollectedRevenue: snapshots.toString(),
       currentRevenue: currentRevenue.toString(),
       grossRevenue: grossRevenue.toString(),
@@ -1519,7 +1785,7 @@ Options:
   --self-check        Validate manifest and Keccak implementation without RPC
   --help              Show this help
 
-Exit codes: 0 healthy, 2 reconciled but degraded by known legacy risks, 1 RPC or accounting mismatch.`);
+Exit codes: 0 healthy, 2 reconciled but degraded by known legacy risks, 1 accounting mismatch or data that could not be read.`);
 }
 
 export {
@@ -1548,6 +1814,10 @@ export {
   readNewSubPoolEvents,
   resolveReadTag,
   safeExplorerApiUrl,
+  ExplorerClient,
+  oneLine,
+  retryAfterMs,
+  RpcClient,
   safeRpcOrigin,
   simulateLpExit,
   unavailableAnalytics,
@@ -1556,13 +1826,14 @@ export {
   validateManifest,
 };
 
-export async function main(argv = process.argv.slice(2)) {
+// The options replace the manifest, fetch and the RPC limits in tests.
+export async function main(argv = process.argv.slice(2), { manifest: testManifest, fetchImpl, rpcOptions } = {}) {
   const args = parseArgs(argv);
   if (args.help) {
     printHelp();
     return 0;
   }
-  const manifest = validateManifest(loadManifest(args.manifest));
+  const manifest = validateManifest(testManifest ?? loadManifest(args.manifest));
   if (args.selfCheck) {
     if (keccak256(Buffer.alloc(0)) !== "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470") throw new Error("Keccak self-check failed");
     const poolHashes = new Set(manifest.pools.map((pool) => pool.runtimeKeccak.toLowerCase()));
@@ -1589,7 +1860,22 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
 
-  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl);
+  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl, { fetchImpl, ...rpcOptions });
+  const explorerOptions = { fetchImpl, stats: { requests: 0, retries: 0, waitedMs: 0 } };
+  try {
+    return await reconcile(args, manifest, rpc, explorerOptions);
+  } catch (error) {
+    // Stop parallel requests that still wait for a retry.
+    rpc.fail(error.message);
+    throw error;
+  } finally {
+    // On stderr, so stdout stays pure JSON.
+    const { requests, retries, waitedMs } = explorerOptions.stats;
+    console.error(`reconcile-legacy: ${rpc.summary()}; Explorer requests ${requests}, retries ${retries}, total wait ${(waitedMs / 1_000).toFixed(1)}s`);
+  }
+}
+
+async function reconcile(args, manifest, rpc, explorerOptions) {
   const tag = blockTag(args.block);
   const maxLoans = Number(args.maxLoans ?? 1000);
   if (!Number.isInteger(maxLoans) || maxLoans < 0 || maxLoans > 100_000) throw new Error("--max-loans must be an integer from 0 to 100000");
@@ -1639,24 +1925,28 @@ export async function main(argv = process.argv.slice(2)) {
   for (const pool of manifest.pools) pools.push(await readPool(rpc, pool, manifest, callTag, blockTimestamp, maxLoans, findings));
   const events = await readNewSubPoolEvents(rpc, manifest, blockNumberHex, findings);
   const lpPositions = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, blockNumberHex, findings);
-  const analyticsBudget = createAnalyticsBudget();
+  const analyticsBudget = createAnalyticsBudget(undefined, undefined, () => rpc.waitedMs);
   let controllerAnalyticsEvents;
   try {
     controllerAnalyticsEvents = await readControllerAnalyticsEvents(rpc, manifest, blockNumberHex, findings, analyticsBudget);
   } catch (error) {
-    addFinding(findings, "warning", "CONTROLLER_ANALYTICS_EVENTS_UNAVAILABLE", "controller.analyticsEvents", "bounded RPC event scan", error.message);
+    addFinding(findings, "error", "CONTROLLER_ANALYTICS_EVENTS_UNAVAILABLE", "controller.analyticsEvents", "bounded RPC event scan", error.message);
   }
   let analytics;
   try {
     if (!manifest.network.explorerApiUrl) throw new Error("Manifest does not provide network.explorerApiUrl");
     if (!controllerAnalyticsEvents) throw new Error("Controller analytics event scan was unavailable");
     if (args.block !== undefined) throw new Error("Explorer address transaction pages are head-indexed; exact historical analytics requires a block-indexed source");
-    const explorer = new ExplorerClient(manifest.network.explorerApiUrl);
+    const explorer = new ExplorerClient(manifest.network.explorerApiUrl, explorerOptions);
     analytics = await readAnalytics(rpc, explorer, manifest, block, callTag, pools, controllerState, controllerAnalyticsEvents, lpPositions, findings, analyticsBudget);
   } catch (error) {
     analytics = unavailableAnalytics(manifest, block, new Date().toISOString(), error.message);
-    addFinding(findings, "warning", "ANALYTICS_UNAVAILABLE", "analytics", "complete bounded Explorer/RPC reconciliation", error.message);
+    // A historical --block run never has analytics. A head run without them did
+    // not read all of its data, so it must not exit like a complete one.
+    const severity = args.block === undefined ? "error" : "warning";
+    addFinding(findings, severity, "ANALYTICS_UNAVAILABLE", "analytics", "complete bounded Explorer/RPC reconciliation", error.message);
   }
+  rpc.assertReadable();
   const knownRiskCodes = new Set(findings.filter((finding) => finding.severity === "warning").map((finding) => finding.code));
   const errors = findings.filter((finding) => finding.severity === "error").length;
   const warnings = findings.filter((finding) => finding.severity === "warning").length;
@@ -1679,12 +1969,17 @@ export async function main(argv = process.argv.slice(2)) {
   };
   if (args.json) console.log(jsonStringify(report));
   else display(report);
+  for (const { severity, code, scope, expected, actual } of findings) {
+    if (severity === "error") console.error(`reconcile-legacy: error ${oneLine(`${code} ${scope}: expected ${expected}, got ${actual}`)}`);
+  }
   return errors > 0 ? 1 : warnings > 0 || manifest.knownRisks?.length ? 2 : 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+  // Success needs a finished run. If the process ends early, this code stays.
+  process.exitCode = 1;
   main().then((code) => process.exitCode = code).catch((error) => {
-    console.error(`reconcile-legacy: ${error.message}`);
+    console.error(`reconcile-legacy: ${oneLine(error.message)}`);
     process.exitCode = 1;
   });
 }
