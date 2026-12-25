@@ -64,6 +64,8 @@ async function fails(t, options, code) {
   return run.report.analytics.reason;
 }
 const add = (...extra) => (chain) => [...chain.logs, ...extra];
+// The time of a report is the real one, not the virtual one.
+const timeless = (report) => ({ ...report, analytics: { ...report.analytics, source: { ...report.analytics.source, retrievedAt: undefined } } });
 const wvcFees = (run) => run.report.analytics.fees.byToken.wvc;
 
 test("a borrow through another contract is reported", async (t) => {
@@ -254,7 +256,7 @@ test("transfers and vote deposits of zero change nothing", async (t) => {
   const zeros = [received(0n), received(0n, { from: wvcPool.address }), paid(0n), paid(0n, { token: feeToken.address }), ctrl("DepositedVoteToken", { account: OWNER, amount: 0 })];
   const analytics = async (chain) => {
     const { report } = await passes(t, { chain });
-    return report.analytics;
+    return timeless(report).analytics;
   };
   assert.deepEqual(await analytics((chain) => ({ logs: add(...zeros)(chain) })), await analytics(() => ({})));
 });
@@ -274,7 +276,7 @@ test("a range with too many logs for one answer is halved, and each block is rea
     answered.set(filter, [...(answered.get(filter) ?? []), [from, to]]);
     return undefined;
   } });
-  assert.deepEqual(run.report, report);
+  assert.deepEqual(timeless(run.report), timeless(report));
   // The events, and the transfers to and from the Controller.
   assert.equal(answered.size, 3);
   for (const ranges of answered.values()) {
