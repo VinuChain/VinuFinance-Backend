@@ -4,8 +4,6 @@ coverage
 coverage.json
 typechain
 typechain-types
-orderbook-venv
-data
 
 #Hardhat files
 cache

@@ -19,6 +19,7 @@ BasePool implements VinuFinance's Zero Liquidation Lending model where:
 | `MIN_TENOR` | 86400 | Minimum loan duration (1 day) |
 | `BASE` | 10^18 | Precision for rate calculations |
 | `MAX_FEE` | 3×10^16 | Maximum protocol revenue fee (3%) |
+| `MAX_CLAIM_BATCH` | 50 | Maximum loans per claim |
 
 ## State Variables
 
@@ -108,7 +109,7 @@ function removeLiquidity(
 ) external
 ```
 
-Removes liquidity by burning LP shares.
+Removes liquidity by burning LP shares. The tokens go to the caller.
 
 **Parameters:**
 
@@ -211,22 +212,22 @@ function claim(
 ) external
 ```
 
-Claims LP's share from settled loans.
+Claims LP's share from settled loans. The tokens go to the caller.
 
 **Parameters:**
 
 | Name | Type | Description |
 |------|------|-------------|
 | `_onBehalfOf` | `address` | LP to claim for |
-| `_loanIdxs` | `uint256[]` | Array of loan indices (ascending) |
+| `_loanIdxs` | `uint256[]` | Consecutive loan indices, starting at the LP's `fromLoanIdx` (at most `MAX_CLAIM_BATCH`) |
 | `_isReinvested` | `bool` | Whether to reinvest repayments |
 | `_deadline` | `uint256` | Deadline (only used if reinvesting) |
 
 **Reverts if:**
 - Reinvestment is requested while the pool is not currently whitelisted
-- Loan indices not ascending
+- Loan indices are not consecutive, do not start at `fromLoanIdx`, or exceed `MAX_CLAIM_BATCH`
 - Loans not settled (not repaid and not expired)
-- LP has no shares for those loans
+- LP never held shares in the pool
 
 ---
 
@@ -274,7 +275,30 @@ await pool.setApprovals(helperContract, 10);
 function forceRewardUpdate(address _onBehalfOf) external
 ```
 
-Forces an update of reward tracking for an account.
+Forces an update of reward tracking for an account. The caller must be the
+account or hold its `FORCE_REWARD_UPDATE` approval.
+
+---
+
+### flushPendingRevenue
+
+```solidity
+function flushPendingRevenue(IERC20 _token, uint256 _maxAmount) external returns (uint256 flushedAmount)
+```
+
+Retries depositing protocol revenue that is still held by the pool because an
+earlier Controller deposit failed. Anyone may call it.
+
+---
+
+### retryPendingReward
+
+```solidity
+function retryPendingReward(address _account, uint256 _maxAmount) external returns (uint256 credited)
+```
+
+Retries crediting an LP reward that the Controller did not credit in full. Anyone
+may call it. It returns 0 while the pool is not whitelisted.
 
 ---
 
@@ -366,6 +390,46 @@ Public mapping storing loan information by loan index. Solidity auto-generates a
 
 ---
 
+### loanIdxToBorrower
+
+```solidity
+function loanIdxToBorrower(uint256 loanIdx) external view returns (address)
+```
+
+Returns the borrower of a loan.
+
+---
+
+### isApproved
+
+```solidity
+function isApproved(
+    address _ownerOrBeneficiary,
+    address _sender,
+    ApprovalTypes _approvalType
+) external view returns (bool _approved)
+```
+
+Returns whether an account has given the sender this approval.
+
+---
+
+### minLiquidity
+
+```solidity
+function minLiquidity() external view returns (uint256 _minLiquidity)
+```
+
+---
+
+### collTokenDecimals
+
+```solidity
+function collTokenDecimals() external view returns (uint256 _collTokenDecimals)
+```
+
+---
+
 ## Events
 
 | Event | Description |
@@ -378,6 +442,7 @@ Public mapping storing loan information by loan index. Solidity auto-generates a
 | `Claim` | Emitted when LP claims |
 | `Reinvest` | Emitted when claims are reinvested |
 | `ApprovalUpdate` | Emitted when approvals change |
+| `RewardDebtUpdated` | Emitted when an LP's uncredited reward changes |
 
 ## Error Messages
 

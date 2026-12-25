@@ -6,29 +6,13 @@ import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
 import {RewardInvariantHandler} from "./RewardInvariant.handler.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-
-contract TestToken is ERC20 {
-    constructor() ERC20("Test", "TST") {}
-
-    function mintTo(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
-
-contract ZeroDecimalTestToken is TestToken {
-    constructor() TestToken() {}
-
-    function decimals() public pure override returns (uint8) {
-        return 0;
-    }
-}
 
 /**
  * @title RewardInvariantTest
- * @notice Foundry stateful invariant test for audit finding S1 — the unproven
- *         non-underflow invariant in BasePool reward bookkeeping.
+ * @notice Stateful invariant tests for the BasePool reward bookkeeping (finding S1
+ *         in SECURITY_FINDINGS.md).
  *
  * Pool parameters mirror test/pool.spec.ts (the inherited MYSO core suite) so
  * the fuzzed scenarios stay inside the realistic input space the project ships,
@@ -63,8 +47,8 @@ contract RewardInvariantTest is Test {
         // Start at a non-trivial, uint32-safe timestamp.
         vm.warp(1_000_000);
 
-        loanCcy = new TestToken();
-        collCcy = new ZeroDecimalTestToken();
+        loanCcy = new TestToken("Loan", "LOAN");
+        collCcy = new ZeroDecimalTestToken("Collateral", "COLL");
         controller = new MockRewardController();
         // Fund the reward supply generously so distributions are real but the
         // saturating clamp in requestTokenDistribution is rarely hit.
@@ -107,7 +91,7 @@ contract RewardInvariantTest is Test {
         }
 
         handler = new RewardInvariantHandler(
-            pool, controller, IERC20(address(loanCcy)), IERC20(address(collCcy)), lps, borrowers
+            pool, controller, lps, borrowers
         );
 
         // Target the handler for invariant fuzzing.
@@ -132,26 +116,11 @@ contract RewardInvariantTest is Test {
     }
 
     /**
-     * @notice CORE S1 INVARIANT — NOW A LIVE GUARD (audit task P2 fix landed).
+     * @notice removeLiquidity must never revert because the reward decrement exceeds
+     *         lastTrackedLiquidity: the LP would be locked in (finding S1).
      *
-     * The intended property is: neither removeLiquidity nor claim may ever revert
-     * due to a reward-arithmetic underflow (lastTrackedLiquidity decrement
-     * exceeding the stored value).
-     *
-     * Originally FALSIFIED (audit finding S1): the principal-credited tracker drifts
-     * below the share-value-derived decrement, so the Solidity-0.8 checked
-     * subtraction at BasePool.sol:252 reverted with Panic(0x11), locking the LP.
-     * The saturating-subtraction fix (audit task P2) now floors the new tracked
-     * liquidity at 0 instead of reverting, at BasePool.sol:252 and :437.
-     *
-     * This invariant is therefore RE-ENABLED (vm.skip removed) and is now a genuine
-     * regression guard: with the fix, removeLiquidity never reverts at the reward
-     * site, so removeActualRevertSeen must stay false across the fuzz campaign.
-     *
-     * It asserts the ACTUAL on-chain revert (removeActualRevertSeen, set only when
-     * removeLiquidity really reverted with Panic(0x11) at the reward site), NOT the
-     * mere arithmetic precondition — the saturating fix makes the call succeed, so
-     * the flag stays false and the guard passes.
+     * This checks the actual revert (removeActualRevertSeen), not the arithmetic
+     * precondition, which the saturating subtraction is meant to tolerate.
      */
     function invariant_exitNeverRevertsFromRewardUnderflow() public view {
         assertFalse(
@@ -161,37 +130,18 @@ contract RewardInvariantTest is Test {
     }
 
     /**
-     * @notice ACTIVE claim-side guard (BasePool.sol:437).
-     *
-     * The removeLiquidity decrement (line 252) is falsified deterministically
-     * above. The CLAIM decrement (line 437) uses the same unguarded pattern
-     * (lastTrackedLiquidity - claimInfo.loanAmount) and is theoretically vulnerable,
-     * but across the realistic add/remove/borrow/repay/claim/reinvest sequences this
-     * harness explores it was NOT reached (claims occur within constant-share
-     * intervals whose tracker was set consistently). This invariant runs the full
-     * handler campaign and asserts the claim site stays unviolated, acting as a
-     * regression guard: if a future change makes the claim underflow reachable,
-     * this turns red. The handler flags the site by decoding an arithmetic
-     * Panic(0x11) from a reverted claim() (the only user-data-dependent checked
-     * subtraction in the claim path).
+     * @notice The same guard for claim: its reward decrement must keep saturating.
      */
     function invariant_claimNeverRevertsFromRewardUnderflow() public view {
         assertFalse(
             handler.claimUnderflowSeen(),
-            "claim-side reward underflow (BasePool.sol:437) reached - S1 now falsified on claim path too"
+            "claim reverted on the reward decrement"
         );
     }
 
     /**
-     * @notice DETERMINISTIC replay of the minimal counterexample the invariant
-     *         fuzzer originally shrank to (seed 1). Drives the handler through the
-     *         exact add/add/warp/remove/add/remove sequence that FALSIFIED S1
-     *         pre-fix. With the saturating-subtraction fix (audit task P2) at
-     *         BasePool.sol:252, removeLiquidity must now succeed (no Panic(0x11)),
-     *         even though the underflow PRECONDITION is still reached
-     *         (liquidityRemoved > lastTrackedLiquidity) — the fix floors at 0 rather
-     *         than reverting. Self-contained proof that S1 is FIXED on the remove
-     *         path, independent of the fuzzer's RNG.
+     * @notice Replays the counterexample the fuzzer found before S1 was fixed: the
+     *         decrement still exceeds the tracker, and the remove must succeed.
      */
     function test_S1_fixed_deterministic_replay() public {
         handler.addLiquidity(3534, 2);
@@ -204,20 +154,16 @@ contract RewardInvariantTest is Test {
         uint256 removesBefore = handler.successfulRemoves();
         handler.removeLiquidity(2281056921148190965963613, 1455021431308021796148);
 
-        // The drift precondition is still reached: the share-value decrement exceeds
-        // the principal-credited tracker. Pre-fix this caused the lock.
         assertTrue(
             handler.removeUnderflowPreconditionSeen(),
             "expected the underflow precondition (liquidityRemoved > tracker) to be reached"
         );
-        // With the saturating fix, removeLiquidity no longer reverts at line 252:
-        // the LP is NOT locked out of its funds.
         assertFalse(
             handler.removeActualRevertSeen(),
-            "saturating fix: removeLiquidity must NOT revert with Panic(0x11) at line 252"
+            "removeLiquidity must NOT revert with Panic(0x11)"
         );
         // The final remove must have actually COMPLETED, not merely avoided the
-        // line-252 panic: the handler's try/catch swallows every other revert
+        // panic: the handler's try/catch swallows every other revert
         // without setting removeActualRevertSeen, so without this assertion the
         // replay could pass vacuously while the LP is still locked.
         assertEq(

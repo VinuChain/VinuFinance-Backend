@@ -19,19 +19,6 @@ const preprocessContract = (contractSrc, includeLoanIdx = false) => {
     contractSrc = contractSrc.replace(/contract (\S+)/g, 'contract $1_parsed')
 
     contractSrc = addTimestampSupport(contractSrc, includeLoanIdx)
-    /*if (DISABLE_REVERTS) {
-        contractSrc = disableReverts(contractSrc)
-    }
-
-    // Soliditypp doesn't handle tx.origin well
-    if (TX_ORIGIN_TO_MSG_SENDER) {
-        contractSrc = contractSrc.replace(/tx\.origin/g, 'msg.sender')
-    }
-
-    if (ALLOW_DISABLE) {
-        contractSrc = allowDisable(contractSrc)
-    }*/
-
     return contractSrc
 }
 

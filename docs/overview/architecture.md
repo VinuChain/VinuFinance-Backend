@@ -51,11 +51,13 @@ BasePool
 ├── IBasePool (interface)
 ├── IPausable (interface)
 ├── Pausable (OpenZeppelin)
+├── ReentrancyGuard (OpenZeppelin)
 └── SafeERC20 (OpenZeppelin)
 
 Controller
 ├── IController (interface)
 ├── IERC165 (interface)
+├── ReentrancyGuard (OpenZeppelin)
 └── SafeERC20 (OpenZeppelin)
 ```
 
@@ -64,6 +66,7 @@ Controller
 ```
 MultiClaim
 ├── IBasePool (interface)
+├── ReentrancyGuard (OpenZeppelin)
 └── SafeERC20 (OpenZeppelin)
 
 EmergencyWithdrawal
@@ -190,8 +193,8 @@ EmergencyWithdrawal
 
 ### Reentrancy Protection
 
-- `EmergencyWithdrawal` uses OpenZeppelin's `ReentrancyGuard`
-- `BasePool` uses state updates before external calls
+`BasePool`, `Controller`, `MultiClaim` and `EmergencyWithdrawal` use OpenZeppelin's
+`ReentrancyGuard` on every function that moves tokens.
 
 ### Flash Loan Prevention
 

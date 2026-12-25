@@ -85,7 +85,7 @@ Do not submit sparse settled IDs after an unsettled loan:
 
 ```solidity
 function claim(
-    address _onBehalfOf,         // Recipient of claimed tokens
+    address _onBehalfOf,         // LP whose loans are claimed; tokens go to the caller
     uint256[] calldata _loanIdxs, // Array of loan indices
     bool _isReinvested,          // Reinvest repayments?
     uint256 _deadline            // Transaction deadline
@@ -98,7 +98,7 @@ const loansToClaim = [5, 6, 7, 8, 9, 10];
 const deadline = Math.floor(Date.now() / 1000) + 3600;
 
 await pool.claim(
-    myAddress,          // Receive to my address
+    myAddress,          // Claim my own position
     loansToClaim,       // Claim from these loans
     false,              // Withdraw (don't reinvest)
     deadline
@@ -111,8 +111,8 @@ await pool.claim(
 
 Set `_isReinvested = false` to receive tokens directly:
 
-- Repayments (loan tokens) sent to recipient
-- Collateral (collateral tokens) sent to recipient
+- Repayments (loan tokens) sent to the caller
+- Collateral (collateral tokens) sent to the caller
 
 ### Reinvest Claims
 
@@ -187,7 +187,7 @@ See [MultiClaim Reference](../reference/contracts/multi-claim.md) for details.
 Your Repayment = (Your Shares / Total Shares at Loan) × Loan Repayment
 ```
 
-The repayment includes principal + interest, minus protocol fees.
+The repayment includes principal + interest. The protocol fee is taken from the collateral when the loan starts, not from the repayment.
 
 ### From Defaulted Loans
 
@@ -212,7 +212,8 @@ event Claim(
 
 ## Delegated Claiming
 
-Authorize others to claim on your behalf:
+Authorize others to claim on your behalf. **The approved address receives the
+tokens**, so approve only an address you trust with the funds:
 
 ```solidity
 // Approve another address to claim for you
@@ -259,32 +260,6 @@ Rewards are calculated as:
 ```
 Reward = Liquidity × Duration × RewardCoefficient / ScalingFactor
 ```
-
-## Best Practices
-
-### Claim Regularly
-
-- Don't let claimable loans accumulate excessively
-- Regular claims help track your returns
-- Reinvest to compound gains
-
-### Batch Claims
-
-- Claim multiple loans at once to save gas
-- Use MultiClaim for multiple pools
-- Optimal batch size: 10-50 loans
-
-### Monitor Defaults
-
-- Track which loans defaulted
-- Understand the collateral you'll receive
-- Consider selling collateral based on market conditions
-
-### Update Share Pointer
-
-Your `currSharePtr` tracks claim progress. If it gets stale:
-- Claims become gas-inefficient
-- Call `forceRewardUpdate` or make any LP action to update
 
 ## Example: Complete Claim Flow
 
@@ -333,25 +308,27 @@ for (let i = 0; i < claimableLoans.length; i += batchSize) {
 
 ## Troubleshooting
 
-### "Loan not settled"
+### "Cannot claim with unsettled loan."
 
-The loan hasn't expired and wasn't repaid yet. Wait for expiry.
+A loan in the batch hasn't expired and wasn't repaid yet. End the batch before it.
 
-### "Nothing to claim"
+### "Invalid claim batch."
 
-- You may have already claimed from these loans
-- Check your `fromLoanIdx` - you can only claim from loans after that
+The batch is empty or has more than 50 loans, or the address never held shares
+in this pool.
 
-### "Invalid loan index"
+### "Invalid claim range."
 
-The loan index is either:
-- Before your `fromLoanIdx`
-- Greater than the current loan count
-- Already claimed
+The batch doesn't start at your `fromLoanIdx`, or runs past the current loan
+count. Loans you already claimed are before `fromLoanIdx`.
+
+### "Non-consecutive loan indices."
+
+The batch skips a loan. List every index in order.
 
 ### Gas too high
 
-Reduce batch size or use MultiClaim for multiple pools.
+Claim fewer loans per call.
 
 ## Related
 

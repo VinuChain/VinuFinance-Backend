@@ -6,15 +6,14 @@ This guide explains how to set up a local development environment for VinuFinanc
 
 - Node.js v20+ and Corepack/Yarn 1.22.22
 - Git
-- A code editor (VS Code recommended)
 
 ## Setup
 
 ### 1. Clone Repository
 
 ```bash
-git clone https://github.com/VinuChain/VinuFinance-VinuChain.git
-cd VinuFinance-VinuChain
+git clone https://github.com/VinuChain/VinuFinance-Backend
+cd VinuFinance-Backend
 ```
 
 ### 2. Install Dependencies
@@ -76,7 +75,7 @@ yarn verify:network
 ## Project Structure
 
 ```
-VinuFinance-VinuChain/
+VinuFinance-Backend/
 ├── contracts/              # Solidity smart contracts
 │   ├── BasePool.sol       # Core lending pool
 │   ├── Controller.sol     # Governance contract
@@ -98,30 +97,22 @@ Compile all contracts:
 npx hardhat compile
 ```
 
-Check for compilation errors:
-
-```bash
-npx hardhat compile --force
-```
-
 ## Testing
 
 ### Run All Tests
 
 ```bash
-npx hardhat test
+yarn test
 ```
+
+This first runs `yarn preprocess`, which generates the `*_parsed.sol` wrappers
+that `test/pool.spec.ts` deploys.
 
 ### Run Specific Test File
 
 ```bash
-npx hardhat test test/BasePool.test.js
-```
-
-### Run with Gas Reporting
-
-```bash
-REPORT_GAS=true npx hardhat test
+yarn preprocess
+npx hardhat test test/pool.spec.ts
 ```
 
 ### Run with Coverage
@@ -182,9 +173,9 @@ const Controller = await ethers.getContractFactory("Controller");
 const [deployer, user1, user2] = await ethers.getSigners();
 
 // Deploy test token
-const TestToken = await ethers.getContractFactory("ERC20Mock");
-const loanToken = await TestToken.deploy("USDT", "USDT", 6);
-const collToken = await TestToken.deploy("WVC", "WVC", 18);
+const TestToken = await ethers.getContractFactory("MockDecimalsERC20");
+const loanToken = await TestToken.deploy(6);
+const collToken = await TestToken.deploy(18);
 
 // Interact with contracts...
 ```
@@ -206,9 +197,9 @@ describe("BasePool", function () {
         [owner, lp, borrower] = await ethers.getSigners();
 
         // Deploy mock tokens
-        const Token = await ethers.getContractFactory("ERC20Mock");
-        loanToken = await Token.deploy("USDT", "USDT", 6);
-        collToken = await Token.deploy("WVC", "WVC", 18);
+        const Token = await ethers.getContractFactory("MockDecimalsERC20");
+        loanToken = await Token.deploy(6);
+        collToken = await Token.deploy(18);
 
         // Deploy pool...
     });
@@ -265,55 +256,10 @@ it("should emit AddLiquidity event", async function () {
 
 ## Deployment Scripts
 
-### Basic Deployment
-
-```javascript
-// illustrative deployment sequence; use scripts/deploy.prod.ts for production
-const { ethers } = require("hardhat");
-
-async function main() {
-    const [deployer] = await ethers.getSigners();
-    console.log("Deploying with:", deployer.address);
-
-    // Controller derives and stores the exact BasePool creation-code hash
-    // internally; do not pass a hash constructor argument.
-    const Controller = await ethers.getContractFactory("Controller");
-    const controller = await Controller.deploy(
-        voteTokenAddress,       // _voteToken
-        5000,                   // _pauseThreshold (50% of 10000)
-        5000,                   // _unpauseThreshold
-        5000,                   // _whitelistThreshold
-        5000,                   // _dewhitelistThreshold
-        86400,                  // _snapshotEvery (1 day)
-        604800,                 // _lockPeriod (7 days)
-        vetoHolderAddress       // _vetoHolder
-    );
-    await controller.deployed();
-    console.log("Controller:", controller.address);
-
-    // Create BasePool through Controller (provenance is required for whitelist)
-    const BasePool = await ethers.getContractFactory("BasePool");
-    const encodedPool = ethers.utils.defaultAbiCoder.encode([
-        "address[]", "uint256", "uint256", "uint256", "uint256[]", "uint256[]",
-        "uint256", "uint256", "uint256", "address", "uint96",
-    ], [[loanTokenAddress, collTokenAddress], 18, loanTenor, maxLoanPerColl,
-        [r1, r2], [liquidityBnd1, liquidityBnd2], minLoan, creatorFee,
-        minLiquidity, controller.address, rewardCoefficient
-    ]);
-    const poolTx = await controller.createPool(BasePool.bytecode, encodedPool, { gasLimit: 8_000_000 });
-    const poolReceipt = await poolTx.wait();
-    const poolEvent = poolReceipt.events.find((item) => item.event === "PoolCreated");
-    if (!poolEvent) throw new Error("PoolCreated event missing");
-    const pool = BasePool.attach(poolEvent.args.pool);
-    console.log("BasePool:", pool.address);
-}
-
-main().catch(console.error);
-```
-
-`Controller.createPool` accepts only the exact `BasePool` creation code, checks
-the deployed pool's Controller binding, and records the pool in
-`poolRegistered` before governance can whitelist it.
+`scripts/deploy.prod.ts` is the only production deployment script. See
+[Deploying to VinuChain](../deployment/vinuchain.md#production-deploy-runbook) for
+its environment and steps, and [Creating Pools](../deployment/creating-pools.md)
+for the `Controller.createPool` encoding.
 
 ### Running Deployment
 
@@ -363,12 +309,6 @@ function borrow(...) external {
 }
 ```
 
-### Transaction Traces
-
-```bash
-npx hardhat test --trace
-```
-
 ### Gas Profiling
 
 ```javascript
@@ -387,59 +327,11 @@ npx hardhat clean
 npx hardhat compile --force
 ```
 
-### Update Dependencies
-
-```bash
-yarn install --frozen-lockfile
-```
-
 ### Check Contract Sizes
 
 ```bash
 npx hardhat size-contracts
 ```
-
-## IDE Setup
-
-### VS Code Extensions
-
-- Solidity (Juan Blanco)
-- Hardhat for VS Code
-- ESLint
-- Prettier
-
-### Settings
-
-```json
-{
-    "solidity.compileUsingRemoteVersion": "v0.8.36",
-    "editor.formatOnSave": true
-}
-```
-
-## Troubleshooting
-
-### "Contract size exceeds limit"
-
-- Enable optimizer in hardhat.config.ts
-- Split into smaller contracts
-- Remove unnecessary code
-
-### "Transaction reverted without reason"
-
-- Add custom error messages
-- Check all require conditions
-- Use try/catch in tests to get error details
-
-### "Nonce too high"
-
-Reset account in MetaMask or restart local node.
-
-### "Stack too deep"
-
-- Use struct for variables
-- Split function into smaller functions
-- Enable via-ir compiler option
 
 ## Related
 

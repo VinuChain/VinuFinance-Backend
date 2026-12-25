@@ -71,12 +71,12 @@ rate = r2
 
 ## Rate Parameters
 
-| Parameter | Description | Typical Value |
-|-----------|-------------|---------------|
-| `r1` | Rate at start of target range | 5-15% (per tenor) |
-| `r2` | Minimum rate (end of target range) | 1-5% (per tenor) |
-| `liquidityBnd1` | Start of target range | 10-20% of min liquidity |
-| `liquidityBnd2` | End of target range | 50-80% of target liquidity |
+| Parameter | Description |
+|-----------|-------------|
+| `r1` | Rate at start of target range |
+| `r2` | Minimum rate (end of target range) |
+| `liquidityBnd1` | Start of target range |
+| `liquidityBnd2` | End of target range |
 
 **Important:** Rates are denominated **per loan tenor**, not annualized.
 
@@ -154,21 +154,8 @@ Interest = 2,335 USDT
 
 ## Implementation
 
-```solidity
-function getRate(uint256 _liquidity) internal view returns (uint256 rate) {
-    if (_liquidity < liquidityBnd1) {
-        // Hyperbolic region
-        rate = (r1 * liquidityBnd1) / _liquidity;
-    } else if (_liquidity <= liquidityBnd2) {
-        // Linear target range
-        rate = r2 + ((r1 - r2) * (liquidityBnd2 - _liquidity)) /
-               (liquidityBnd2 - liquidityBnd1);
-    } else {
-        // Constant region
-        rate = r2;
-    }
-}
-```
+`getRate` in [`BasePool.sol`](../../contracts/BasePool.sol) implements these three
+regions. It saturates instead of reverting if the hyperbolic rate overflows.
 
 ## Converting to APY
 

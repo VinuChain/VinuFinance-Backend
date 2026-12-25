@@ -4,17 +4,16 @@ This document records the outcome of the audit-remediation work on the reward
 bookkeeping added to `BasePool`, and writes down the invariant the subsystem is
 *supposed* to satisfy (audit findings S1 and A3).
 
-Source audit: `reports/vinuchain-audit-2026-06-10/05-VinuFinance-Backend.md`.
-Compiler and toolchain versions mentioned in the historical reproduction below
-describe the original audit environment; the current reproducible build is
-solc 0.8.36 with Cancun, optimizer runs 200, and Yul enabled in both Hardhat
-and Foundry.
+The source audit report is not in this repository. Compiler and toolchain
+versions in the historical reproduction below describe the original audit
+environment; the current reproducible build is solc 0.8.36 with Cancun,
+optimizer runs 200, and Yul enabled in both Hardhat and Foundry.
 
 > **STATUS: S1 FIXED.** The saturating-subtraction remediation (audit task P2) has
 > been applied to the two reward-tracker decrements in `BasePool` (`removeLiquidity`
 > and `claim`). The previously-falsifying invariant is now a live, green guard. This
-> change **does** alter deployed-contract semantics and is **committed, NOT pushed**
-> — it requires owner review and a deliberate deploy. See "Fix applied" below.
+> change alters contract behaviour, so it reaches users only with a new deployment;
+> the legacy mainnet pools predate it. See "Fix applied" below.
 
 ---
 
@@ -26,8 +25,8 @@ and Foundry.
 on exit. For the bookkeeping never to block a fund movement, it must hold that at
 every decrement site:
 
-- `removeLiquidity` (`BasePool.sol:252`): `lastTrackedLiquidity[a] >= liquidityRemoved`
-- `claim` (`BasePool.sol:437`): `lastTrackedLiquidity[a] >= claimInfo.loanAmount`
+- `removeLiquidity`: `lastTrackedLiquidity[a] >= liquidityRemoved`
+- `claim`: `lastTrackedLiquidity[a] >= claimInfo.loanAmount`
 
 Under Solidity 0.8 checked arithmetic, a violation reverts the whole call and
 **locks the LP's position** (cannot remove or claim).
@@ -43,9 +42,9 @@ invariant `invariant_exitNeverRevertsFromRewardUnderflow` is a live green guard.
 #### Why it drifts (root cause = audit A3)
 
 `lastTrackedLiquidity[a]` is credited with the LP's **raw principal** deposits
-(`BasePool.sol:194`, `+ _sendAmount`). But the exit decrement is the
+(`+ _sendAmount` in `addLiquidity`). But the exit decrement is the
 **share-proportional value** of the position against the *current* pool
-(`BasePool.sol:244-245`):
+(in `removeLiquidity`):
 
 ```
 liquidityRemoved = numShares * (totalLiquidity - minLiquidity) / totalLpShares
@@ -55,8 +54,7 @@ liquidityRemoved = numShares * (totalLiquidity - minLiquidity) / totalLpShares
 
 - it **rises** when later LPs add at a different share price, and when a partial
   removal burns shares while leaving the `minLiquidity` buffer behind
-  (concentrating value into the remaining shares);
-- it **rises** further as repayments credit accrued interest into the pool.
+  (concentrating value into the remaining shares).
 
 The tracker never follows those movements. Once the per-share value has risen
 enough, an early small LP's `liquidityRemoved` exceeds its principal-only tracker
@@ -70,22 +68,22 @@ and the subtraction underflows.
 | 2 | LP_SMALL adds 31 | `lastTrackedLiquidity[LP_SMALL] = 31`, gets 6 shares |
 | 3 | LP_SEED removes 614 shares | returns only 20 liquidity but burns 614 shares → per-share value jumps (`totalLiquidity=5013`, `totalLpShares=392`) |
 | 4 | LP_BIG adds 6338 | `totalLiquidity=11351`, `totalLpShares=887` |
-| 5 | LP_SMALL removes its 6 shares | `liquidityRemoved = 6*(11351-5000)/887 = 42` > tracker `31` → **revert at line 252** |
+| 5 | LP_SMALL removes its 6 shares | `liquidityRemoved = 6*(11351-5000)/887 = 42` > tracker `31` → **revert before the fix** |
 
-LP_SMALL is now locked out of `removeLiquidity` for this position state.
+Before the fix, LP_SMALL was locked out of `removeLiquidity` for this position state.
 
-### Claim side (`BasePool.sol:437`)
+### Claim side
 
-The `claim` decrement uses the identical unguarded pattern
-(`lastTrackedLiquidity[a] - claimInfo.loanAmount`) and is therefore *theoretically*
+Before the fix, the `claim` decrement used the identical unguarded pattern
+(`lastTrackedLiquidity[a] - claimInfo.loanAmount`) and was therefore *theoretically*
 vulnerable to the same drift. Across the realistic add/remove/borrow/repay/claim/
 reinvest sequences the harness explored, the fuzzer did **not** reach a claim-side
 underflow (claims occur within constant-share intervals whose tracker was set
 consistently). `test/foundry/RewardInvariant.t.sol` keeps an *active* regression
-guard (`invariant_claimNeverRevertsFromRewardUnderflow`) that turns red if a future
-change makes the claim site reachable.
+guard (`invariant_claimNeverRevertsFromRewardUnderflow`) that turns red if the
+claim decrement stops saturating and reverts.
 
-### Fix applied (audit task P2) — committed, NOT pushed; needs owner review + deploy
+### Fix applied (audit task P2)
 
 The two decrements are now **saturating** (floor at zero) via a single internal
 helper `_satSub(a, b) => a > b ? a - b : 0`, so reward bookkeeping can never block a
@@ -105,10 +103,6 @@ _updateRewardAndSend(_onBehalfOf, _satSub(lastTrackedLiquidity[_onBehalfOf], liq
     _updateReward(_onBehalfOf, _satSub(lastTrackedLiquidity[_onBehalfOf], claimInfo.loanAmount));
 ```
 
-(The helper form was chosen over an inline ternary because an inline ternary at the
-`claim` site introduced an extra stack slot that tripped `Stack too deep` under the
-project's historical non-via-IR Solc 0.8.19 profile. The helper consumes no caller stack slot.)
-
 **Flooring at zero does NOT enable over-crediting.** The reward actually sent is
 computed on the *old* tracker value (captured as `oldLiquidity` in `_updateReward`
 *before* this subtraction writes the new value) times the elapsed interval. The
@@ -125,12 +119,11 @@ The `vm.skip(true)` in `invariant_exitNeverRevertsFromRewardUnderflow` was remov
 the invariant is now a live guard; the deterministic repro and replay tests were
 flipped from proving-the-bug to proving-the-fix.
 
-> NOTE: the same `removeLiquidity` path also has an *inherited MYSO-core* underflow
-> at `BasePool.sol:245` (`totalLiquidity - minLiquidity`) when a pool's
-> `totalLiquidity` is allowed to fall below `minLiquidity` (possible because the
-> first add to an empty pool only needs `>= minLiquidity/1000`). This is a
-> pre-existing core property, tracked separately by the harness
-> (`coreLine245UnderflowSeen`) and explicitly NOT folded into the S1 verdict.
+> NOTE: the original code had a second, *inherited MYSO-core* underflow in
+> `removeLiquidity` (`totalLiquidity - minLiquidity`), because the first add to an
+> empty pool only needed `>= minLiquidity/1000`. The first add must now exceed
+> `minLiquidity`. The harness keeps the pool above `minLiquidity`, so this case
+> cannot be mistaken for S1.
 
 ---
 
