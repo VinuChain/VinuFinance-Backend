@@ -22,9 +22,9 @@ jobs:
       # scoped read-only endpoint without introducing a secret or signer.
       LEGACY_RPC_URL: ${{ vars.VINUFINANCE_LEGACY_READONLY_RPC_URL || 'https://rpc.vinuchain.org' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
           cache: yarn
@@ -87,7 +87,7 @@ jobs:
 
       - name: Upload reconciliation evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: legacy-reconciliation-${{ github.run_id }}
           path: |
@@ -104,7 +104,7 @@ jobs:
 
       - name: Upload backend revision artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: legacy-reconciliation-backend-${{ github.run_id }}
           path: ${{ runner.temp }}/backend-github-sha.txt
