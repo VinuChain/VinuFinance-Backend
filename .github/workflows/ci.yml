@@ -12,7 +12,7 @@ permissions:
 
 # Cancel superseded runs on the same ref to save runner minutes. On main the
 # group is per commit, so a newer merge neither cancels a running run nor
-# replaces a queued one: every merged commit gets a complete CI result.
+# replaces a queued one: every push to main gets its own complete CI run.
 concurrency:
   group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
@@ -113,10 +113,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # No yarn cache here on purpose: yarn does not re-hash cached packages, so
+      # this job downloads every package and checks it against yarn.lock.
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: yarn
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -193,10 +194,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # No yarn cache here on purpose: yarn does not re-hash cached packages, so
+      # this job downloads every package and checks it against yarn.lock.
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: yarn
       - name: Install node dependencies (for OpenZeppelin imports)
         run: yarn install --frozen-lockfile
       - name: Compile (hardhat) so Slither reuses the verified build
