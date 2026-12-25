@@ -4,6 +4,7 @@ import { test } from "node:test";
 import ethers from "ethers";
 import {
   BORROWER,
+  BORROW_TX,
   OWNER,
   SHARES,
   controller,
@@ -68,14 +69,25 @@ test("another chain is an error", async (t) => {
 
 test("a head that is not a block number, or a receipt of the wrong shape, ends the run", async (t) => {
   virtualTime(t);
-  const { requests } = await reconcile(t);
-  const { params: [hash] } = requests.find(({ method }) => method === "eth_getTransactionReceipt");
-  const receipt = { transactionHash: hash, blockNumber: hex(1), status: "0x1", logs: [] };
-  for (const [method, result] of [["eth_blockNumber", "latest"], ["eth_getTransactionReceipt", {}], ["eth_getTransactionReceipt", { ...receipt, logs: undefined }], ["eth_getTransactionReceipt", { ...receipt, logs: {} }], ["eth_getTransactionReceipt", { ...receipt, transactionHash: undefined }]]) {
-    const run = await reconcile(t, { intercept: (_index, request) => (request.method === method ? ok(result) : undefined) });
-    assert.match(run.error?.message ?? `exit ${run.code}`, /returned an invalid answer/, `${method} ${JSON.stringify(result)}`);
+  const receipt = { transactionHash: BORROW_TX, blockNumber: hex(1), status: "0x1", logs: [] };
+  const withAnswer = (method, result) => reconcile(t, {
+    intercept: (_index, request) => (request.method === method && (method === "eth_blockNumber" || request.params[0] === BORROW_TX) ? ok(result) : undefined),
+  });
+  for (const [method, result] of [
+    ["eth_blockNumber", "latest"],
+    ["eth_getTransactionReceipt", {}],
+    ["eth_getTransactionReceipt", { ...receipt, logs: undefined }],
+    ["eth_getTransactionReceipt", { ...receipt, logs: {} }],
+    ["eth_getTransactionReceipt", { ...receipt, blockNumber: undefined }],
+    ["eth_getTransactionReceipt", { ...receipt, transactionHash: undefined }],
+  ]) {
+    const run = await withAnswer(method, result);
+    assert.match(run.error?.message ?? `exit ${run.code}`, new RegExp(`RPC ${method} returned an invalid answer`), JSON.stringify(result));
     assert.deepEqual(run.output, []);
   }
+  const missing = await withAnswer("eth_getTransactionReceipt", null);
+  assert.equal(missing.code, 1);
+  assert.equal(missing.report.analytics.reason, `Receipt unavailable for ${BORROW_TX}`);
   assert.match((await reconcile(t, { args: ["--block", "latest"] })).error.message, /Block must be a non-negative decimal integer/);
 });
 
