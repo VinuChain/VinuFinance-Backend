@@ -101,7 +101,6 @@ describe("production deployment rehearsal", function () {
             0,
             deployer.address,
         )
-        await controller.deployed()
         await assertDeployment(controller)
 
         // Keep this explicit and below EIP-7825's 2^24 cap. Production uses
@@ -126,19 +125,17 @@ describe("production deployment rehearsal", function () {
         const poolCreatedEvent = poolCreationReceipt.events?.find((event: any) => event.event === "PoolCreated")
         expect(poolCreationReceipt.status).to.equal(1)
         expect(poolCreatedEvent?.args?.pool).to.be.a("string")
-        const pool = BasePool.attach(poolCreatedEvent!.args!.pool)
+        const pool = BasePool.attach(poolCreatedEvent.args.pool)
         expect(await ethers.provider.getCode(pool.address)).to.not.equal("0x")
         expect(await controller.basePoolCreationCodeHash()).to.equal(ethers.utils.keccak256(BasePool.bytecode))
         deploymentBlocks.push(poolCreationReceipt.blockNumber)
 
         const MultiClaim = await ethers.getContractFactory("MultiClaim")
         const multiClaim = await MultiClaim.deploy()
-        await multiClaim.deployed()
         await assertDeployment(multiClaim)
 
         const EmergencyWithdrawal = await ethers.getContractFactory("EmergencyWithdrawal")
         const emergency = await EmergencyWithdrawal.deploy()
-        await emergency.deployed()
         await assertDeployment(emergency)
 
         expect(deploymentBlocks).to.have.length(4)
@@ -306,7 +303,7 @@ describe("production deployment rehearsal", function () {
         expect(emergencyAmount).to.equal(liquidityBeforeEmergency.sub(MIN_LIQUIDITY))
         expect(lpSharesBeforeEmergency.gt(0)).to.equal(true)
         expectBigNumber(await pool.getCurrentLpShares(lp.address), 0)
-        expectBigNumber(await pool.getPoolInfo().then((info: any) => info[5]), MIN_LIQUIDITY)
+        expectBigNumber((await pool.getPoolInfo())[5], MIN_LIQUIDITY)
         expectBigNumber(await loanToken.balanceOf(escrow.address), escrowLoanBeforeEmergency)
         expect(await emergency.isApproved(lp.address, pool.address, escrow.address)).to.equal(false)
         await expect(

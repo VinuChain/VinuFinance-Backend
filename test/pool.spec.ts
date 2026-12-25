@@ -1,11 +1,8 @@
-//import { describe } from "mocha";
 import { BigNumber } from "@ethersproject/bignumber";
 
 import chai from "chai";
 import chaiAsPromised from "chai-as-promised";
-import { isNumberObject } from "util/types"
 import type { Contract, ContractFactory } from "ethers";
-
 
 import hre from 'hardhat'
 import { ethers } from "hardhat"
@@ -31,7 +28,6 @@ let mnemonicCounter = 1
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 
-
 const MONE = BigNumber.from('1000000000000000000') //10**18
 let LOAN_CCY_TOKEN : string
 let COLL_CCY_TOKEN : string
@@ -40,12 +36,12 @@ let loanCcyTokenContract : any
 let collCcyTokenContract : any
 
 const LOAN_TENOR = 86400
-const MAX_LOAN_PER_COLL = '1'//ONE_VITE.toString()
+const MAX_LOAN_PER_COLL = '1'
 const R1 = MONE.mul(2).div(10).toString()
 const R2 = MONE.mul(2).div(100).toString()
-const LIQUIDITY_BND_1 = '5000' //ONE_VITE.mul(100000).toString()
-const LIQUIDITY_BND_2 = '10000' //ONE_VITE.mul(1000000).toString()
-const MIN_LOAN = '200'//ONE_VITE.mul(100).toString()
+const LIQUIDITY_BND_1 = '5000'
+const LIQUIDITY_BND_2 = '10000'
+const MIN_LOAN = '200'
 const DECIMALS = 0
 const MIN_LIQUIDITY = 5000
 const MIN_LPING_PERIOD = 120
@@ -84,10 +80,8 @@ const POOL_CONSTRUCTOR_ARGS_ABI = [
 ]
 
 const createPoolThroughController = async (overrides: {
-    loanToken?: string
     collateralToken?: string
     collTokenDecimals?: number | string
-    loanTenor?: number | string
     maxLoanPerColl?: string
     rs?: string[]
     liquidityBnds?: string[]
@@ -160,41 +154,23 @@ const approvalBits = (permissions : Array<string>) => {
     return bits
 }
 
-const checkEvents = async (tx, correct : Array<Object>, referenceContract : any | undefined = undefined) => {
-    if (!referenceContract) {
-        referenceContract = contract
-    }
+const checkEvents = async (tx, correct : Array<Object>, referenceContract : any = contract) => {
     const receipt = await tx.wait()
+    const events = receipt.events.filter(event => event.address == referenceContract.address)
 
-    let i = 0
-    for (const event of receipt.events) {
-        if (event.address == referenceContract.address) {
-            // console.log(Object.entries(event))
-            // console.log(`Event ${event.event} with args ${event.args}`)
-
-            const result = event.args
-            
-            const correctItem = {}
-            const parsedResult = {}
-            for (const key of Object.keys(correct[i])) {
-                if (!isNumberObject(key)) {
-                    correctItem[key] = String(correct[i][key])
-                    parsedResult[key] = String(result[key])
-
-                }
-            }
-            expect(parsedResult).to.be.deep.equal(correctItem)
-
-            i++
+    expect(events.length).to.equal(correct.length, 'number of events')
+    for (const [i, event] of events.entries()) {
+        const correctItem = {}
+        const parsedResult = {}
+        for (const key of Object.keys(correct[i])) {
+            correctItem[key] = String(correct[i][key])
+            parsedResult[key] = String(event.args[key])
         }
+        expect(parsedResult).to.be.deep.equal(correctItem)
     }
 }
 
-const checkQuery = async (methodName : string, params : Array<any>, expected : Array<any>, referenceContract : Contract | undefined = undefined) => {
-    if (!referenceContract) {
-        referenceContract = contract
-    }
-
+const checkQuery = async (methodName : string, params : Array<any>, expected : Array<any>, referenceContract : Contract = contract) => {
     const serialize = x => {
         if (Array.isArray(x)) {
             return x.map(y => serialize(y))
@@ -203,29 +179,21 @@ const checkQuery = async (methodName : string, params : Array<any>, expected : A
             return x
         }
 
-        if (x instanceof BigNumber) {
-            return x.toString()
-        }
-
         return String(x)
     }
-    let parsedExpected = serialize(expected) //expected.map(x => String(x))
+    let parsedExpected = serialize(expected)
 
     if (parsedExpected.length == 1) {
         parsedExpected = parsedExpected[0]
     }
-
-    let actual = await referenceContract[methodName](...params)
-
-    actual = serialize(actual)
 
     expect(await referenceContract[methodName](...params)).to.be.deep.equal(parsedExpected)
 }
 
 const newUsers = async (...tokenInfos : Array<Array<Array<String | Number>>>) => {
     const users : Array<any> = []
+    const allUsers = await ethers.getSigners()
     for (const tokenInfo of tokenInfos) {
-        const [...allUsers] = await ethers.getSigners() //vite.newAccount(config.networks.local.mnemonic, mnemonicCounter++, provider)
         const user = allUsers[mnemonicCounter++]
 
         const currentTokens = [loanCcyTokenContract, collCcyTokenContract, voteTokenContract]
@@ -249,13 +217,20 @@ const newUsers = async (...tokenInfos : Array<Array<Array<String | Number>>>) =>
     return users
 }
 
-const setTime = async (newTime : Number, referenceContract : Contract | undefined = undefined) => {
-    if (!referenceContract) {
-        referenceContract = contract
-    }
+const setTime = async (newTime : Number, referenceContract : Contract = contract) => {
     await referenceContract.connect(deployer).setTime(newTime)
 }
 
+const deployController = () => controllerContractBlueprint.deploy(
+    VOTE_TOKEN,
+    PAUSE_THRESHOLD,
+    UNPAUSE_THRESHOLD,
+    WHITELIST_THRESHOLD,
+    DEWHITELIST_THRESHOLD,
+    String(SNAPSHOT_TOKEN_EVERY),
+    String(CONTROLLER_LOCK_PERIOD),
+    deployer.address
+)
 
 const whitelistContract = async (withdrawVoteToken = false) => {
     if (await controllerContract.poolWhitelisted(contract.address)) return
@@ -276,15 +251,9 @@ const whitelistContract = async (withdrawVoteToken = false) => {
     }
 }
 
-
 describe('test BasePool', function () {
     before(async function() {
-        //provider = await vite.newProvider('http://127.0.0.1:23456')
-        //deployer = vite.newAccount(config.networks.local.mnemonic, 0, provider)
-
-        console.log('Creating signer...')
-        const [a] = await ethers.getSigners();
-        deployer = a
+        [deployer] = await ethers.getSigners()
 
         const erc20Blueprint = await hre.ethers.getContractFactory('MockERC20')
         feeOnTransferTokenBlueprint = await hre.ethers.getContractFactory('FeeOnTransferMockERC20')
@@ -295,15 +264,11 @@ describe('test BasePool', function () {
         loanCcyTokenContract = await erc20Blueprint.deploy()
         LOAN_CCY_TOKEN = loanCcyTokenContract.address
 
-
         collCcyTokenContract = await zeroDecimalTokenBlueprint.deploy()
         COLL_CCY_TOKEN = collCcyTokenContract.address
 
         voteTokenContract = await erc20Blueprint.deploy()
         VOTE_TOKEN = voteTokenContract.address
-
-        //await transpileContract('contracts/BasePool.solpp')
-        //await transpileContract('contracts/Controller.solpp')
 
         controllerContractBlueprint = await hre.ethers.getContractFactory('Controller_parsed')
 
@@ -317,16 +282,7 @@ describe('test BasePool', function () {
     describe('contract deployment', function () {
         it('deploys the contract', async function() {
 
-            controllerContract = await controllerContractBlueprint.deploy(
-                VOTE_TOKEN,
-                PAUSE_THRESHOLD,
-                UNPAUSE_THRESHOLD,
-                WHITELIST_THRESHOLD,
-                DEWHITELIST_THRESHOLD,
-                String(SNAPSHOT_TOKEN_EVERY),
-                String(CONTROLLER_LOCK_PERIOD),
-                deployer.address
-            )
+            controllerContract = await deployController()
 
             expect(controllerContract.address).to.be.a('string')
             expect(await controllerContract.voteToken()).to.be.deep.equal(VOTE_TOKEN)
@@ -352,56 +308,13 @@ describe('test BasePool', function () {
             await checkQuery('getRateParams', [], [
                 LIQUIDITY_BND_1, LIQUIDITY_BND_2, R1, R2
             ])
-
-            /*await checkEvents([{
-                loanCcyToken : LOAN_CCY_TOKEN,
-                collCcyToken : COLL_CCY_TOKEN,
-                loanTenor : LOAN_TENOR,
-                maxLoanPerColl : MAX_LOAN_PER_COLL,
-                r1 : R1,
-                r2 : R2,
-                liquidityBnd1 : LIQUIDITY_BND_1,
-                liquidityBnd2 : LIQUIDITY_BND_2,
-                minLoan : MIN_LOAN,
-                creatorFee : CREATOR_FEE
-            }])*/
         })
     })
 
     describe('contract execution', function () {
         beforeEach(async function () {
-            controllerContract = await controllerContractBlueprint.deploy(
-                VOTE_TOKEN,
-                PAUSE_THRESHOLD,
-                UNPAUSE_THRESHOLD,
-                WHITELIST_THRESHOLD,
-                DEWHITELIST_THRESHOLD,
-                String(SNAPSHOT_TOKEN_EVERY),
-                String(CONTROLLER_LOCK_PERIOD),
-                deployer.address
-            )
-
-            expect(controllerContract.address).to.be.a('string')
-            expect(await controllerContract.voteToken()).to.be.deep.equal(VOTE_TOKEN)
-            expect(await controllerContract.pauseThreshold()).to.be.deep.equal(String(PAUSE_THRESHOLD))
-            expect(await controllerContract.unpauseThreshold()).to.be.deep.equal(String(UNPAUSE_THRESHOLD))
-            expect(await controllerContract.whitelistThreshold()).to.be.deep.equal(String(WHITELIST_THRESHOLD))
-            expect(await controllerContract.dewhitelistThreshold()).to.be.deep.equal(String(DEWHITELIST_THRESHOLD))
-            expect(await controllerContract.snapshotTokenEvery()).to.be.deep.equal(String(SNAPSHOT_TOKEN_EVERY))
-            expect(await controllerContract.lockPeriod()).to.be.deep.equal(String(CONTROLLER_LOCK_PERIOD))
-            expect(await controllerContract.vetoHolder()).to.be.deep.equal(String(deployer.address))
-
+            controllerContract = await deployController()
             contract = await createPoolThroughController()
-
-            expect(contract.address).to.be.a('string')
-
-            await checkQuery('getPoolInfo', [],
-                [
-                    LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                    0, 0, REWARD_COEFFICIENT, 1
-                ]
-            )
-
         })
         describe('addLiquidity', function() {
             beforeEach(async function () {
@@ -411,11 +324,7 @@ describe('test BasePool', function () {
             it('adds liquidity', async function () {
                 const [alice] = await newUsers([ [LOAN_CCY_TOKEN, 10000] ])
 
-                console.log(alice.address)
-
                 const tx1 = await contract.connect(alice).addLiquidity(alice.address, '5005' ,150,0)
-
-                console.log('Successfully added liquidity')
 
                 // If this is the first time adding liquidity, the shares are 1000 * deposited / minLiquidity
                 const newShares = 1000 * 5005 / MIN_LIQUIDITY
@@ -432,7 +341,6 @@ describe('test BasePool', function () {
                 )
 
                 await checkEvents(tx1, [
-                    // DEFAULT_CONSTRUCTOR_EVENT,
                     {
                         lp : alice.address,
                         amount : 5005,
@@ -454,7 +362,6 @@ describe('test BasePool', function () {
                 const firstShares = 1000 * 6000 / MIN_LIQUIDITY
 
                 await checkEvents(tx1, [
-                    // DEFAULT_CONSTRUCTOR_EVENT,
                     {
                         lp : alice.address,
                         amount : 6000,
@@ -473,7 +380,6 @@ describe('test BasePool', function () {
                 const secondShares = 2000 / 6000 * firstShares
                 const totalShares = firstShares + secondShares
 
-
                 await checkQuery('getPoolInfo', [],
                     [
                         LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
@@ -486,7 +392,6 @@ describe('test BasePool', function () {
                 )
 
                 await checkEvents(tx2, [
-                    // DEFAULT_CONSTRUCTOR_EVENT,
                     {
                         lp : alice.address,
                         amount : 2000,
@@ -532,11 +437,7 @@ describe('test BasePool', function () {
             it('adds liquidity for an authorized address', async function () {
                 const [alice, bob] = await newUsers([], [ [LOAN_CCY_TOKEN, 10000] ])
 
-                console.log('Alice: ', alice.address)
-                console.log('Bob: ', bob.address)
-
                 const bits = approvalBits(['addLiquidity'])
-                console.log('Bits:', bits)
                 await contract.connect(alice).setApprovals(bob.address, bits)
 
                 const tx1 = await contract.connect(bob).addLiquidity(alice.address, '5005' ,150,0)
@@ -552,7 +453,6 @@ describe('test BasePool', function () {
                 )
 
                 await checkEvents(tx1, [
-                    // DEFAULT_CONSTRUCTOR_EVENT,
                     {
                         lp : alice.address,
                         amount : 5005,
@@ -569,7 +469,6 @@ describe('test BasePool', function () {
                 const [alice, bob] = await newUsers([], [ [LOAN_CCY_TOKEN, 10000] ])
 
                 const bits = approvalBits(['repay', 'removeLiquidity', 'claim', 'forceRewardUpdate'])
-                console.log('Bits:', bits)
                 await contract.connect(alice).setApprovals(bob.address, bits)
 
                 await expect(contract.connect(bob).addLiquidity( 
@@ -657,15 +556,11 @@ describe('test BasePool', function () {
                 ])
             })
             it('adds and removes liquidity multiple times', async function () {
-                // Whitelist, since there will be multiple contract operations (and thus requests)
-                await whitelistContract()
-
                 const [alice] = await newUsers([ [LOAN_CCY_TOKEN, 16000] ])
 
                 await contract.connect(alice).addLiquidity(alice.address, '8000' ,150,0)
 
                 const addedShares1 = 1000 * 8000 / MIN_LIQUIDITY
-                console.log('Added 8000 liquidity, equal to', addedShares1, 'shares')
 
                 await checkQuery('getPoolInfo', [],
                     [
@@ -685,7 +580,6 @@ describe('test BasePool', function () {
                 // Note that this means that a small percentage of the liquidity is not withdrawn
                 // in real-world contexts this amount is very small
                 const withdrawnLiquidity1 = Math.floor(200 * (8000 - MIN_LIQUIDITY) / addedShares1)
-                console.log('Withdrawn 200 shares, equal to', withdrawnLiquidity1, 'liquidity')
 
                 const finalLiquidity1 = 8000 - withdrawnLiquidity1
                 const finalShares1 = addedShares1 - 200
@@ -702,7 +596,6 @@ describe('test BasePool', function () {
                 // For non-first deposits, the formula is deposit / totalLiquidity * totalShares
                 
                 const addedShares2 = Math.floor(6000 / finalLiquidity1 * finalShares1)
-                console.log('Added 6000 liquidity, equal to', addedShares2, 'shares')
 
                 await checkQuery('getPoolInfo', [],
                     [
@@ -720,8 +613,6 @@ describe('test BasePool', function () {
 
                 // The removal formula is withdrawnShares * (totalLiquidity - minLiquidity) / totalShares
                 const withdrawnLiquidity2 = Math.floor(200 * (finalLiquidity1 + 6000 - MIN_LIQUIDITY) / (finalShares1 + addedShares2))
-
-                console.log('Withdrawn 200 shares, equal to', withdrawnLiquidity2, 'liquidity')
 
                 const finalLiquidity2 = finalLiquidity1 + 6000 - withdrawnLiquidity2
                 const finalShares2 = finalShares1 + addedShares2 - 200
@@ -851,7 +742,7 @@ describe('test BasePool', function () {
 
                 await setTime(MIN_LPING_PERIOD + 1)
 
-                expect(contract.connect(alice).removeLiquidity(
+                await expect(contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
                         newShares + 1 // shares
                     )).to.be.revertedWith('Invalid removal operation.')
@@ -865,7 +756,7 @@ describe('test BasePool', function () {
 
                 await setTime(MIN_LPING_PERIOD - 1)
 
-                expect(contract.connect(alice).removeLiquidity(
+                await expect(contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
                         newShares // shares
                     )).to.be.revertedWith('Too early to remove.')
@@ -982,10 +873,6 @@ describe('test BasePool', function () {
 
                 const liquidity = 8000
                 const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
@@ -1004,9 +891,6 @@ describe('test BasePool', function () {
 
                 const liquidity = 8000
                 const collateralPledge = 500
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
@@ -1086,25 +970,20 @@ describe('test BasePool', function () {
                 await whitelistContract()
             })
 
-            it('repays a loan', async function () {
-                const [alice, bob] = await newUsers(
-                    [ [LOAN_CCY_TOKEN, 8000] ],
-                    [ [LOAN_CCY_TOKEN, 10000], [COLL_CCY_TOKEN, 8000] ])
+            const liquidity = 8000
+            // Precomputed
+            const loanAmount = 428
+            const repaymentAmount = 582
 
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
+            // Alice lends 8000 and Bob borrows against 500 collateral at time 1
+            const openLoan = async (alice, bob) => {
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-                
+
                 // The contract doesn't allow atomic addLiquidity + borrow
                 await setTime(1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
+                        '500', 200, // minLoanLimit
                         10000, // maxRepayLimit
                         150, // deadline
                         0 // referralCode
@@ -1113,9 +992,17 @@ describe('test BasePool', function () {
                 await checkQuery('getPoolInfo', [],
                     [
                         LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
+                        liquidity - loanAmount, 1000 * liquidity / MIN_LIQUIDITY, REWARD_COEFFICIENT, 2
                     ]
                 )
+            }
+
+            it('repays a loan', async function () {
+                const [alice, bob] = await newUsers(
+                    [ [LOAN_CCY_TOKEN, 8000] ],
+                    [ [LOAN_CCY_TOKEN, 10000], [COLL_CCY_TOKEN, 8000] ])
+
+                await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
                 // The contract doesn't allow atomic borrow + repay
@@ -1145,36 +1032,8 @@ describe('test BasePool', function () {
                     [ [COLL_CCY_TOKEN, 10000] ],
                     [ [LOAN_CCY_TOKEN, 10000] ])
 
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
-                
-                const bits = approvalBits(['repay'])
-                console.log('Bits:', bits)
-                await contract.connect(bob).setApprovals(charlie.address, bits)
-
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-                
-                // The contract doesn't allow atomic addLiquidity + borrow
-                await setTime(1)
-
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
+                await contract.connect(bob).setApprovals(charlie.address, approvalBits(['repay']))
+                await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(loanAmount))
 
                 // The contract doesn't allow atomic borrow + repay
@@ -1204,36 +1063,8 @@ describe('test BasePool', function () {
                     [ [COLL_CCY_TOKEN, 10000] ],
                     [ [LOAN_CCY_TOKEN, 10000] ])
 
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
-                
-                const bits = approvalBits(['addLiquidity', 'removeLiquidity', 'claim', 'forceRewardUpdate'])
-                console.log('Bits:', bits)
-                await contract.connect(bob).setApprovals(charlie.address, bits)
-
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-                
-                // The contract doesn't allow atomic addLiquidity + borrow
-                await setTime(1)
-
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
+                await contract.connect(bob).setApprovals(charlie.address, approvalBits(['addLiquidity', 'removeLiquidity', 'claim', 'forceRewardUpdate']))
+                await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(loanAmount))
 
                 // The contract doesn't allow atomic borrow + repay
@@ -1252,32 +1083,7 @@ describe('test BasePool', function () {
                     [ [LOAN_CCY_TOKEN, 8000] ],
                     [ [LOAN_CCY_TOKEN, 10000], [COLL_CCY_TOKEN, 8000] ])
 
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-                
-                // The contract doesn't allow atomic addLiquidity + borrow
-                await setTime(1)
-
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-
-
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
+                await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
                 
@@ -1295,31 +1101,7 @@ describe('test BasePool', function () {
                     [ [LOAN_CCY_TOKEN, 8000] ],
                     [ [LOAN_CCY_TOKEN, 10000], [COLL_CCY_TOKEN, 8000] ])
 
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-                
-                // The contract doesn't allow atomic addLiquidity + borrow
-                await setTime(1)
-
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
+                await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
                 // The contract doesn't allow atomic borrow + repay
@@ -1337,31 +1119,7 @@ describe('test BasePool', function () {
                     [ [LOAN_CCY_TOKEN, 8000] ],
                     [ [LOAN_CCY_TOKEN, 10000], [COLL_CCY_TOKEN, 8000] ])
 
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-                
-                // The contract doesn't allow atomic addLiquidity + borrow
-                await setTime(1)
-
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
+                await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
                 // The contract doesn't allow atomic borrow + repay
@@ -1384,31 +1142,7 @@ describe('test BasePool', function () {
                     [ [LOAN_CCY_TOKEN, 8000] ],
                     [ [LOAN_CCY_TOKEN, 10000], [COLL_CCY_TOKEN, 8000] ])
 
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-                
-                // The contract doesn't allow atomic addLiquidity + borrow
-                await setTime(1)
-
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
+                await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
                 await expect(
@@ -1434,8 +1168,6 @@ describe('test BasePool', function () {
                 // Precomputed
                 const loanAmount = 428
                 const repaymentAmount = 582
-
-                const shares2 = Math.floor((repaymentAmount - loanAmount) / (liquidity - loanAmount) * shares)
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
 
@@ -1597,7 +1329,7 @@ describe('test BasePool', function () {
                         150
                     )
 
-                // The liquidity and shares don't change because the user didn't reinvest
+                // Reinvesting adds the repayment to the liquidity and mints new shares
                 await checkQuery('getPoolInfo', [],
                     [
                         LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
@@ -1747,7 +1479,7 @@ describe('test BasePool', function () {
                         150
                     )
 
-                // The liquidity and shares don't change because the user didn't reinvest
+                // Reinvesting adds the repayment to the liquidity and mints new shares
                 await checkQuery('getPoolInfo', [],
                     [
                         LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
@@ -1796,8 +1528,6 @@ describe('test BasePool', function () {
                 // Cumulative-floor accounting assigns the final residual to
                 // the second claimant so all repayment units are conserved.
                 const repaymentBob = repaymentAmount - repaymentAlice
-
-                //const shares2 = Math.floor((repaymentAmount - loanAmount) / (liquidity - loanAmount) * shares)
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidityAlice) ,150,0)
 
@@ -2287,9 +2017,6 @@ describe('test BasePool', function () {
             })
 
             it('splits the loan interest among two parties (with in-the-middle liquidity and re-invest)', async function () {
-                // Whitelist, since there will be multiple contract operations (and thus requests)
-                await whitelistContract()
-
                 const [alice, bob, charlie] = await newUsers([ [LOAN_CCY_TOKEN, 10000] ], [[ LOAN_CCY_TOKEN, 10000]],  [[LOAN_CCY_TOKEN, 8000], [COLL_CCY_TOKEN, 8000]])
 
                 const liquidityAlice1 = 5005
@@ -2397,7 +2124,6 @@ describe('test BasePool', function () {
 
                 const sharesBeforeLoanAlice = currentAliceShares
                 const sharesBeforeLoanBob = currentBobShares
-                const sharesBeforeLoan = sharesBeforeLoanAlice + sharesBeforeLoanBob
 
                 // The contract doesn't allow atomic addLiquidity+borrow
                 await setTime(1)
@@ -2533,7 +2259,6 @@ describe('test BasePool', function () {
                     ]
                 )
 
-
                 await checkEvents(tx1, [
                     {
                         lp : alice.address,
@@ -2559,7 +2284,6 @@ describe('test BasePool', function () {
                 await contract.connect(bob).addLiquidity(bob.address, String(liquidityBob4) ,150,0)
 
                 addLiquidity(liquidityBob4, 'bob')
-
 
                 await checkQuery('getPoolInfo', [],
                     [
@@ -2634,26 +2358,10 @@ describe('test BasePool', function () {
                     }
                 ])
 
-                const totalExpectedLiquidity = 
-                    liquidityAlice1 + liquidityBob1 + liquidityAlice2 + liquidityBob2 +
-                    liquidityAlice3 + liquidityBob3 + liquidityAlice4 + liquidityBob4 -
-                    loanAmount + repaymentAmount
-
-                console.log('Expected liquidity:', totalExpectedLiquidity)
-                console.log('Actual liquidity:', currentTotalLiquidity())
-
                 await setTime(2 + MIN_LPING_PERIOD)
 
-                // Check that percentage of shares is equal to percentage of liquidity
+                // Alice's share of the pool sets how much she can withdraw
                 const sharePercentageAlice = currentAliceShares / currentTotalShares()
-                const sharePercentageBob = currentBobShares / currentTotalShares()
-                const liquidityPercentageAlice = currentAliceLiquidity / currentTotalLiquidity()
-                const liquidityPercentageBob = currentBobLiquidity / currentTotalLiquidity()
-
-                console.log('Alice share percentage:', sharePercentageAlice)
-                console.log('Alice liquidity percentage:', liquidityPercentageAlice)
-                console.log('Bob share percentage:', sharePercentageBob)
-                console.log('Bob liquidity percentage:', liquidityPercentageBob)
 
                 const expectedAliceWithdrawal = Math.floor(sharePercentageAlice * (currentTotalLiquidity() - MIN_LIQUIDITY))
                 // Due to rounding errors, Bob won't receive Math.floor(sharePercentageBob * (currentTotalLiquidity() - MIN_LIQUIDITY))
@@ -2725,7 +2433,6 @@ describe('test BasePool', function () {
                     1,
                     charlie.address
                 )
-
 
                 await contract.connect(charlie).repay(
                     2,
@@ -2799,7 +2506,6 @@ describe('test BasePool', function () {
                 )
             })
 
-
             it('claims multiple repayments at once (with re-investment)', async function () {
                 const [alice, bob, charlie] = await newUsers([ [LOAN_CCY_TOKEN, 6000] ], [[ LOAN_CCY_TOKEN, 2000]],  [[LOAN_CCY_TOKEN, 8000], [COLL_CCY_TOKEN, 8000]])
 
@@ -2824,7 +2530,6 @@ describe('test BasePool', function () {
 
                 const shares2Alice = Math.floor((repaymentAmount + repaymentAmount2) / (liquidity - loanAmount - loanAmount2) * sharesAlice)
                 const shares2Bob = Math.floor((repaymentAmount + repaymentAmount2) / (liquidity - loanAmount - loanAmount2) * sharesBob)
-
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidityAlice) ,150,0)
 
@@ -2854,8 +2559,6 @@ describe('test BasePool', function () {
                     1,
                     charlie.address
                 )
-
-                console.log('Done first')
 
                 await contract.connect(charlie).repay(
                     2,
@@ -2951,7 +2654,6 @@ describe('test BasePool', function () {
                 const shares = 1000 * liquidity / MIN_LIQUIDITY
                 // Precomputed
                 const loanAmount = 428
-                const repaymentAmount = 582
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
@@ -2996,13 +2698,10 @@ describe('test BasePool', function () {
 
                 const liquidity = 8000
                 const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
                 // Precomputed
-                const loanAmount = 428
                 const repaymentAmount = 582
 
                 const bits = approvalBits(['claim'])
-                console.log('Bits:', bits)
                 await contract.connect(alice).setApprovals(charlie.address, bits)
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
@@ -3046,13 +2745,7 @@ describe('test BasePool', function () {
 
                 const liquidity = 8000
                 const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-
                 const bits = approvalBits(['repay', 'addLiquidity', 'removeLiquidity', 'forceRewardUpdate'])
-                console.log('Bits:', bits)
                 await contract.connect(alice).setApprovals(charlie.address, bits)
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
@@ -3117,10 +2810,6 @@ describe('test BasePool', function () {
 
                 const liquidity = 8000
                 const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
@@ -3155,10 +2844,6 @@ describe('test BasePool', function () {
 
                 const liquidity = 8000
                 const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
@@ -3271,7 +2956,7 @@ describe('test BasePool', function () {
 
                     await setTime(19, controllerContract)
 
-                    expect(
+                    await expect(
                         controllerContract.connect(alice).withdrawVoteToken(String(201))
                     ).to.be.revertedWith('Not enough tokens.')
                 })
@@ -3285,7 +2970,7 @@ describe('test BasePool', function () {
 
                     await setTime(19, controllerContract)
 
-                    expect(
+                    await expect(
                         controllerContract.connect(alice).withdrawVoteToken(String(0))
                     ).to.be.revertedWith('Cannot make a zero-value withdraw.')
                 })
@@ -3343,7 +3028,8 @@ describe('test BasePool', function () {
             })
 
             describe('voting', function() {
-                it('votes on a proposal (without executing)', async function () {
+                // Alice gets 10% of the voting power, Bob gets 90%, and Alice proposes a pause
+                const setupVoters = async () => {
                     const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
 
                     await controllerContract.connect(alice).depositVoteToken(String(100))
@@ -3351,9 +3037,13 @@ describe('test BasePool', function () {
 
                     expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
 
-                    // Alice has 10% of the voting power
-
                     await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+
+                    return [alice, bob]
+                }
+
+                it('votes on a proposal (without executing)', async function () {
+                    const [alice, bob] = await setupVoters()
 
                     const tx1 = await controllerContract.connect(alice).vote(0)
 
@@ -3371,16 +3061,7 @@ describe('test BasePool', function () {
                 })
 
                 it('votes on multiple proposals', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Alice has 10% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
                     await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
 
                     const tx1 = await controllerContract.connect(alice).vote(0)
@@ -3407,16 +3088,7 @@ describe('test BasePool', function () {
                 })
 
                 it('removes a vote on a proposal', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Alice has 10% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
 
                     await controllerContract.connect(alice).vote(0)
                     const tx1 = await controllerContract.connect(alice).removeVote(0)
@@ -3433,16 +3105,7 @@ describe('test BasePool', function () {
                 })
 
                 it('votes, removes and re-votes', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Alice has 10% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
 
                     await controllerContract.connect(alice).vote(0)
                     await controllerContract.connect(alice).removeVote(0)
@@ -3460,16 +3123,7 @@ describe('test BasePool', function () {
                 })
 
                 it('votes and executes a pause', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Bob has 90% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice, bob] = await setupVoters()
 
                     const tx1 = await controllerContract.connect(bob).vote(0)
 
@@ -3494,17 +3148,7 @@ describe('test BasePool', function () {
                 })
 
                 it('pauses and unpauses', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Bob has 90% of the voting power
-
-                    // Pause
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice, bob] = await setupVoters()
                     await controllerContract.connect(bob).vote(0)
 
                     expect(await contract.paused()).to.be.deep.equal(true)
@@ -3532,17 +3176,7 @@ describe('test BasePool', function () {
                 })
 
                 it('removes a vote after executing', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Bob has 90% of the voting power
-
-                    // Pause
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice, bob] = await setupVoters()
                     await controllerContract.connect(bob).vote(0)
 
                     expect(await contract.paused()).to.be.deep.equal(true)
@@ -3563,17 +3197,7 @@ describe('test BasePool', function () {
                 })
 
                 it('withdraws after removing all votes', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Bob has 90% of the voting power
-
-                    // Pause
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice, bob] = await setupVoters()
                     await controllerContract.connect(bob).vote(0)
 
                     expect(await contract.paused()).to.be.deep.equal(true)
@@ -3608,16 +3232,7 @@ describe('test BasePool', function () {
                 })
 
                 it('fails to vote multiple times', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Alice has 10% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
 
                     await controllerContract.connect(alice).vote(0)
                     await expect(
@@ -3626,16 +3241,7 @@ describe('test BasePool', function () {
                 })
 
                 it('fails to remove a vote without having ever voted', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Alice has 10% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
 
                     await expect(
                         controllerContract.connect(alice).removeVote(0)
@@ -3643,16 +3249,7 @@ describe('test BasePool', function () {
                 })
 
                 it('fails to remove a vote multiple times', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Alice has 10% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
 
                     await controllerContract.connect(alice).vote(0)
 
@@ -3666,17 +3263,7 @@ describe('test BasePool', function () {
                 })
 
                 it('fails to vote on an executed proposal', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Bob has 90% of the voting power
-
-                    // Pause
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice, bob] = await setupVoters()
                     await controllerContract.connect(bob).vote(0)
 
                     expect(await contract.paused()).to.be.deep.equal(true)
@@ -3687,16 +3274,7 @@ describe('test BasePool', function () {
                 })
 
                 it('fails to vote on an expired proposal', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Bob has 90% of the voting power
-
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
 
                     await setTime(151, controllerContract)
 
@@ -3706,17 +3284,7 @@ describe('test BasePool', function () {
                 })
 
                 it('fails to withdraw when voting', async function () {
-                    const [alice, bob] = await newUsers([[VOTE_TOKEN, 1000]], [[VOTE_TOKEN, 1000]])
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // Bob has 90% of the voting power
-
-                    // Create & vote
-                    await controllerContract.connect(alice).createProposal(contract.address, Actions.Pause, 150)
+                    const [alice] = await setupVoters()
                     await controllerContract.connect(alice).vote(0)
 
                     await expect(
@@ -3913,7 +3481,6 @@ describe('test BasePool', function () {
                     expect(await controllerContract.currentRevenue(COLL_CCY_TOKEN)).to.be.deep.equal('0')
                     expect(await controllerContract.currentRevenue(LOAN_CCY_TOKEN)).to.be.deep.equal('0')
 
-
                     expect(await controllerContract.numTokenSnapshots(COLL_CCY_TOKEN)).to.be.deep.equal('1')
                     expect(await controllerContract.getTokenSnapshot(COLL_CCY_TOKEN, 0)).to.be.deep.equal(['50', '25', '0', '19', '1'])
                     expect(await controllerContract.numTokenSnapshots(LOAN_CCY_TOKEN)).to.be.deep.equal('1')
@@ -3982,7 +3549,6 @@ describe('test BasePool', function () {
                     expect(await controllerContract.getAccountSnapshot(bob.address, 0)).to.be.deep.equal(['50', '0', '0'])
 
                     // Bob claims
-                    console.log('Checking before...')
                     expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal('0')
                     const tx1 = await controllerContract.connect(bob).claimToken(LOAN_CCY_TOKEN, 0, 0)
                     expect(await controllerContract.hasClaimedSnapshot(LOAN_CCY_TOKEN, 0, bob.address)).to.be.deep.equal(true)
@@ -4082,7 +3648,6 @@ describe('test BasePool', function () {
 
                     // Bob claims
                     const tx1 = await controllerContract.connect(bob).claimToken(LOAN_CCY_TOKEN, 0, 0)
-                    console.log('Bob 0')
                     expect(await controllerContract.hasClaimedSnapshot(LOAN_CCY_TOKEN, 0, bob.address)).to.be.deep.equal(true)
 
                     await checkEvents(tx1, [
@@ -4103,7 +3668,6 @@ describe('test BasePool', function () {
 
                     // Charlie claims
                     const tx2 = await controllerContract.connect(charlie).claimToken(LOAN_CCY_TOKEN, 0, 0)
-                    console.log('Charlie 0')
                     expect(await controllerContract.hasClaimedSnapshot(LOAN_CCY_TOKEN, 0, charlie.address)).to.be.deep.equal(true)
 
                     await checkEvents(tx2, [
@@ -4126,7 +3690,6 @@ describe('test BasePool', function () {
 
                     // Bob claims
                     const tx3 = await controllerContract.connect(bob).claimToken(LOAN_CCY_TOKEN, 1, 1)
-                    console.log('Bob 1')
                     expect(await controllerContract.hasClaimedSnapshot(LOAN_CCY_TOKEN, 1, bob.address)).to.be.deep.equal(true)
 
                     await checkEvents(tx3, [
@@ -4147,7 +3710,6 @@ describe('test BasePool', function () {
 
                     // Charlie claims
                     const tx4 = await controllerContract.connect(charlie).claimToken(LOAN_CCY_TOKEN, 1, 1)
-                    console.log('Charlie 1')
                     expect(await controllerContract.hasClaimedSnapshot(LOAN_CCY_TOKEN, 1, charlie.address)).to.be.deep.equal(true)
 
                     await checkEvents(tx4, [
@@ -4166,7 +3728,6 @@ describe('test BasePool', function () {
                     )
                     expect(await loanCcyTokenContract.balanceOf(charlie.address)).to.be.deep.equal(String(1800 + 2400))
                 })
-
 
                 it('fails to claim twice', async function () {
                     const [alice, bob] = await newUsers([[LOAN_CCY_TOKEN, 10000]], [[VOTE_TOKEN, 1000]])
@@ -4257,7 +3818,6 @@ describe('test BasePool', function () {
                     await setTime(100, controllerContract)
                     await controllerContract.connect(alice).depositRevenue(LOAN_CCY_TOKEN, '2000')
 
-
                     // accountSnapshot 0 exists, but it's not the correct snapshotIdx for claiming tokenSnapshot=1
                     await expect(
                         controllerContract.connect(bob).claimToken(LOAN_CCY_TOKEN, 1, 0)
@@ -4284,7 +3844,6 @@ describe('test BasePool', function () {
                         it('tests with ' + actions, async function () {
                             const [alice, bob] = await newUsers([[LOAN_CCY_TOKEN, 10000]], [[VOTE_TOKEN, 1000]])
 
-                            // @ts-ignore
                             for (const action of actions) {
                                 if (action == 'r') {
                                     await controllerContract.connect(alice).depositRevenue(LOAN_CCY_TOKEN, '1000')
@@ -4298,7 +3857,6 @@ describe('test BasePool', function () {
                             for (let i = 0; i < 4; i++) {
                                 if (i != correctIndex) {
                                     // Should fail
-                                    console.log('Testing failure with', i)
                                     await expect(
                                         controllerContract.connect(bob).claimToken(LOAN_CCY_TOKEN, 0, i)
                                     ).to.be.revertedWith(failureMessage)
@@ -4307,7 +3865,6 @@ describe('test BasePool', function () {
 
                             if (correctIndex != -1) {
                                 // Should succeed
-                                console.log('Testing success with', correctIndex)
                                 await controllerContract.connect(bob).claimToken(LOAN_CCY_TOKEN, 0, correctIndex)
                             }
                         })
@@ -4596,7 +4153,7 @@ describe('test BasePool', function () {
                         )
                     ).to.be.revertedWith('_tokens and _tokenSnapshotIdxs must have the same length.')
 
-                    // Too many account snapshot idxs
+                    // Too many token snapshot idxs
                     await expect(
                         controllerContract.connect(bob).claimMultiple(
                             [LOAN_CCY_TOKEN, LOAN_CCY_TOKEN],
@@ -4605,7 +4162,7 @@ describe('test BasePool', function () {
                         )
                     ).to.be.revertedWith('_tokens and _tokenSnapshotIdxs must have the same length.')
 
-                    // Too many token snapshot idxs
+                    // Too many account snapshot idxs
                     await expect(
                         controllerContract.connect(bob).claimMultiple(
                             [LOAN_CCY_TOKEN, LOAN_CCY_TOKEN],
@@ -4744,7 +4301,7 @@ describe('test BasePool', function () {
                         controllerContract.connect(bob).claimMultiple(
                             [LOAN_CCY_TOKEN, LOAN_CCY_TOKEN],
                             [0, 1],
-                            [1, 1] // Account snapshot 0 is the incorrect snapshot to claim token snapshot 1
+                            [1, 1] // Account snapshot 1 is the wrong snapshot for token snapshot 0
                         )
                     ).to.be.revertedWith('Incorrect account snapshot idx.')
 
@@ -4752,7 +4309,7 @@ describe('test BasePool', function () {
                         controllerContract.connect(charlie).claimMultiple(
                             [LOAN_CCY_TOKEN, LOAN_CCY_TOKEN],
                             [0, 1],
-                            [1, 1] // Account snapshot 0 is the incorrect snapshot to claim token snapshot 1
+                            [1, 1] // Account snapshot 1 is the wrong snapshot for token snapshot 0
                         )
                     ).to.be.revertedWith('Incorrect account snapshot idx.')
 
@@ -4781,8 +4338,8 @@ describe('test BasePool', function () {
             })
 
             describe('reward collection', function () {
-                it('collects the reward (without depositing)', async function () {
-                    const [alice, bob, charlie, dan] = await newUsers([[VOTE_TOKEN, 20000000]], [[VOTE_TOKEN, 1000]], [], [])
+                it('refuses to whitelist an address that is not a pool', async function () {
+                    const [alice, bob, charlie] = await newUsers([[VOTE_TOKEN, 20000000]], [[VOTE_TOKEN, 1000]], [])
                     
                     await controllerContract.connect(alice).depositRewardSupply('10000000')
 
@@ -4792,25 +4349,6 @@ describe('test BasePool', function () {
                     expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
 
                     // An EOA cannot be converted into a reward-capable pool.
-                    await controllerContract.connect(alice).createProposal(charlie.address, Actions.Whitelist, 150)
-                    await controllerContract.connect(alice).vote(0)
-                    await controllerContract.connect(bob).vote(0)
-                    await expect(
-                        controllerContract.connect(deployer).setVetoHolderApproval(0, true)
-                    ).to.be.revertedWith('Invalid pool target.')
-                    await checkQuery('poolWhitelisted', [charlie.address], [false], controllerContract)
-                })
-
-                it('collects the reward (with depositing)', async function () {
-                    const [alice, bob, charlie, dan] = await newUsers([[VOTE_TOKEN, 20000000]], [[VOTE_TOKEN, 1000]], [], [])
-                    
-                    await controllerContract.connect(alice).depositRewardSupply('10000000')
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
                     await controllerContract.connect(alice).createProposal(charlie.address, Actions.Whitelist, 150)
                     await controllerContract.connect(alice).vote(0)
                     await controllerContract.connect(bob).vote(0)
@@ -5039,7 +4577,6 @@ describe('test BasePool', function () {
                     await controllerContract.connect(alice).vote(0)
                     const tx2 = await controllerContract.connect(bob).vote(0)
 
-
                     await checkQuery('poolWhitelisted', [contract.address], [true], controllerContract)
 
                     await checkEvents(tx2, [
@@ -5159,26 +4696,6 @@ describe('test BasePool', function () {
             })
 
             describe('token distribution', function () {
-                it('requests token distribution for an address', async function () {
-                    const [alice, bob, charlie, dan] = await newUsers([[VOTE_TOKEN, 20000000]], [[VOTE_TOKEN, 1000]], [], [])
-                    
-                    await controllerContract.connect(alice).depositRewardSupply('10000000')
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    // An EOA cannot be converted into a reward-capable pool.
-                    await controllerContract.connect(alice).createProposal(charlie.address, Actions.Whitelist, 150)
-                    await controllerContract.connect(alice).vote(0)
-                    await controllerContract.connect(bob).vote(0)
-                    await expect(
-                        controllerContract.connect(deployer).setVetoHolderApproval(0, true)
-                    ).to.be.revertedWith('Invalid pool target.')
-                    await checkQuery('poolWhitelisted', [charlie.address], [false], controllerContract)
-                })
-
                 it('fails to request token distribution without being whitelisted', async function () {
                     const [alice, charlie, dan] = await newUsers([[VOTE_TOKEN, 20000000]], [], [])
                     
@@ -5187,33 +4704,12 @@ describe('test BasePool', function () {
                     const liquidity = 452
                     const duration = 3691
                     const rewardCoefficient = MONE.mul(135).div(100).toString() // 1.35
-                    const reward = 2252248 // Precomputed
 
                     await expect(
                         controllerContract.connect(charlie).requestTokenDistribution(
                             dan.address, liquidity, duration, rewardCoefficient
                         )
                     ).to.be.revertedWith('Pool is not whitelisted.')
-                })
-
-                it('receives a partial token distribution when there are not enough tokens', async function () {
-                    const [alice, bob, charlie, dan] = await newUsers([[VOTE_TOKEN, 20000000]], [[VOTE_TOKEN, 1000]], [], [])
-                    
-                    // 1M instead of 10M
-                    await controllerContract.connect(alice).depositRewardSupply('1000000')
-
-                    await controllerContract.connect(alice).depositVoteToken(String(100))
-                    await controllerContract.connect(bob).depositVoteToken(String(900))
-
-                    expect(await controllerContract.voteTokenTotalSupply()).to.be.deep.equal('1000')
-
-                    await controllerContract.connect(alice).createProposal(charlie.address, Actions.Whitelist, 150)
-                    await controllerContract.connect(alice).vote(0)
-                    await controllerContract.connect(bob).vote(0)
-                    await expect(
-                        controllerContract.connect(deployer).setVetoHolderApproval(0, true)
-                    ).to.be.revertedWith('Invalid pool target.')
-                    await checkQuery('poolWhitelisted', [charlie.address], [false], controllerContract)
                 })
             })
         })
@@ -5223,285 +4719,151 @@ describe('test BasePool', function () {
                 await whitelistContract()
             })
 
-            it('checks that MultiClaim is equivalent to multiple claims', async function () {
-                await setTime(0, contract)
-                const multiclaimContract = await multiclaimContractBlueprint.deploy()
-                const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[LOAN_CCY_TOKEN, 12000], [COLL_CCY_TOKEN, 8000]])
+            // Claiming both loans in one group or in two groups must pay out the same
+            const equivalentClaims : Array<[string, number[][], boolean[], (total : number, initial : number) => any[]]> = [
+                ['in one group', [[1, 2]], [true], (total) => [0, [total], []]],
+                ['in singleton groups', [[1], [2]], [true, true], (total, initial) => [1, [initial, total], [3]]],
+            ]
+            for (const [title, loanIdxs, reinvest, expectedLpInfo] of equivalentClaims) {
+                it(`checks that MultiClaim is equivalent to multiple claims (${title})`, async function () {
+                    await setTime(0, contract)
+                    const multiclaimContract = await multiclaimContractBlueprint.deploy()
+                    const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[LOAN_CCY_TOKEN, 12000], [COLL_CCY_TOKEN, 8000]])
 
-                const bits = approvalBits(['addLiquidity', 'claim'])
-                console.log('Bits:', bits)
-                await contract.connect(alice).setApprovals(multiclaimContract.address, bits)
+                    const bits = approvalBits(['addLiquidity', 'claim'])
+                    await contract.connect(alice).setApprovals(multiclaimContract.address, bits)
     
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
+                    const liquidity = 8000
+                    const collateralPledge = 500
+                    const shares = 1000 * liquidity / MIN_LIQUIDITY
+                    // Precomputed
+                    const loanAmount = 428
+                    const repaymentAmount = 582
     
-                const loanAmount2 = 418
-                const repaymentAmount2 = 596
+                    const loanAmount2 = 418
+                    const repaymentAmount2 = 596
     
-                const shares2 = Math.floor(repaymentAmount / (liquidity - loanAmount - loanAmount2) * shares)
+                    const shares2 = Math.floor(repaymentAmount / (liquidity - loanAmount - loanAmount2) * shares)
     
-                // Note that although claiming the second loan is done after claimining the first loan, the liqudiity isn't
-                // already updated with repaymentAmount. That's because the contract first computes all the repayments and
-                // then deposits the new liquidity at the end
-                const shares3 = Math.floor(repaymentAmount2 / (liquidity - loanAmount - loanAmount2) * (shares))
+                    // Note that although claiming the second loan is done after claimining the first loan, the liqudiity isn't
+                    // already updated with repaymentAmount. That's because the contract first computes all the repayments and
+                    // then deposits the new liquidity at the end
+                    const shares3 = Math.floor(repaymentAmount2 / (liquidity - loanAmount - loanAmount2) * (shares))
     
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
+                    await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
     
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity, shares, REWARD_COEFFICIENT, 1
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
+                    await checkQuery('getPoolInfo', [],
+                        [
+                            LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
+                            liquidity, shares, REWARD_COEFFICIENT, 1
+                        ]
+                    )
+                    await checkQuery('getLpInfo', [alice.address],
+                        [
+                            1, MIN_LPING_PERIOD, 0, [shares], []
+                        ]
+                    )
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                    // The contract doesn't allow atomic addLiquidity+borrow
+                    await setTime(1)
     
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
+                    await contract.connect(bob).borrow(bob.address, // onBehalfOf
+                            String(collateralPledge), 200, // minLoanLimit
+                            10000, // maxRepayLimit
+                            150, // deadline
+                            0 // referralCode
+                        )
+    
+                    await checkQuery('getPoolInfo', [],
+                        [
+                            LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
+                            liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
+                        ]
+                    )
+                    await checkQuery('getLpInfo', [alice.address],
+                        [
+                            1, MIN_LPING_PERIOD, 0, [shares], []
+                        ]
                     )
     
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
+                    await contract.connect(bob).borrow(bob.address, // onBehalfOf
+                            String(collateralPledge), 200, // minLoanLimit
+                            10000, // maxRepayLimit
+                            150, // deadline
+                            0 // referralCode
+                        )
     
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
+                    await checkQuery('getPoolInfo', [],
+                        [
+                            LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
+                            liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
+                        ]
+                    )
+                    await checkQuery('getLpInfo', [alice.address],
+                        [
+                            1, MIN_LPING_PERIOD, 0, [shares], []
+                        ]
                     )
     
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
+                    // The contract doesn't allow atomic borrow + repay
+                    await setTime(2)
     
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
-    
-                await contract.connect(bob).repay(
-                    1,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).repay(
-                    2,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                const tx1 = await multiclaimContract.connect(alice).claimMultiple(
-                        contract.address,
-                        [[1, 2]],
-                        [1], // Reinvest
-                        150
+                    await contract.connect(bob).repay(
+                        1,
+                        bob.address
                     )
     
-                // The liquidity and shares don't change because the user didn't reinvest
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2 + repaymentAmount + repaymentAmount2, shares + shares2 + shares3, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        3, 2 + MIN_LPING_PERIOD, 0, [shares + shares2 + shares3], []
-                    ]
-                )
-                expect(await loanCcyTokenContract.balanceOf(alice.address)).to.be.deep.equal(String(8000 - liquidity))
-            })
-
-            it('checks that MultiClaim (used with singleton arrays) is equivalent to multiple claims', async function () {
-                await setTime(0, contract)
-                const multiclaimContract = await multiclaimContractBlueprint.deploy()
-                const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[LOAN_CCY_TOKEN, 12000], [COLL_CCY_TOKEN, 8000]])
-
-                const bits = approvalBits(['addLiquidity', 'claim'])
-                console.log('Bits:', bits)
-                await contract.connect(alice).setApprovals(multiclaimContract.address, bits)
-    
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-    
-                const loanAmount2 = 418
-                const repaymentAmount2 = 596
-    
-                const shares2 = Math.floor(repaymentAmount / (liquidity - loanAmount - loanAmount2) * shares)
-    
-                // Note that although claiming the second loan is done after claimining the first loan, the liqudiity isn't
-                // already updated with repaymentAmount. That's because the contract first computes all the repayments and
-                // then deposits the new liquidity at the end
-                const shares3 = Math.floor(repaymentAmount2 / (liquidity - loanAmount - loanAmount2) * (shares))
-    
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity, shares, REWARD_COEFFICIENT, 1
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-                
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
+                    await checkQuery('getPoolInfo', [],
+                        [
+                            LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
+                            liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
+                        ]
+                    )
+                    await checkQuery('getLpInfo', [alice.address],
+                        [
+                            1, MIN_LPING_PERIOD, 0, [shares], []
+                        ]
                     )
     
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
+                    await contract.connect(bob).repay(
+                        2,
+                        bob.address
                     )
     
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
-    
-                await contract.connect(bob).repay(
-                    1,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).repay(
-                    2,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                const tx1 = await multiclaimContract.connect(alice).claimMultiple(
-                        contract.address,
-                        [[1], [2]],
-                        [1, 1], // Reinvest
-                        150
+                    await checkQuery('getPoolInfo', [],
+                        [
+                            LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
+                            liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
+                        ]
+                    )
+                    await checkQuery('getLpInfo', [alice.address],
+                        [
+                            1, MIN_LPING_PERIOD, 0, [shares], []
+                        ]
                     )
     
-                // The liquidity and shares don't change because the user didn't reinvest
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2 + repaymentAmount + repaymentAmount2, shares + shares2 + shares3, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        3, 2 + MIN_LPING_PERIOD, 1, [shares, shares + shares2 + shares3], [3]
-                    ]
-                )
-                expect(await loanCcyTokenContract.balanceOf(alice.address)).to.be.deep.equal(String(8000 - liquidity))
-            })
+                    await multiclaimContract.connect(alice).claimMultiple(
+                            contract.address,
+                            loanIdxs,
+                            reinvest,
+                            150
+                        )
+    
+                    // Reinvesting adds the repayment to the liquidity and mints new shares
+                    await checkQuery('getPoolInfo', [],
+                        [
+                            LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
+                            liquidity - loanAmount - loanAmount2 + repaymentAmount + repaymentAmount2, shares + shares2 + shares3, REWARD_COEFFICIENT, 3
+                        ]
+                    )
+                    await checkQuery('getLpInfo', [alice.address],
+                        [
+                            3, 2 + MIN_LPING_PERIOD, ...expectedLpInfo(shares + shares2 + shares3, shares)
+                        ]
+                    )
+                    expect(await loanCcyTokenContract.balanceOf(alice.address)).to.be.deep.equal(String(8000 - liquidity))
+                })
+            }
 
             it('transfers non-reinvested claims with exact token deltas', async function () {
                 await setTime(0, contract)
@@ -5541,389 +4903,20 @@ describe('test BasePool', function () {
                 expect((await loanCcyTokenContract.balanceOf(alice.address)).sub(before)).to.equal(582)
             })
 
-            it('fails to claim a loan with mismatched sizes', async function () {
-                await setTime(0, contract)
-                const multiclaimContract = await multiclaimContractBlueprint.deploy()
-                const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[LOAN_CCY_TOKEN, 12000], [COLL_CCY_TOKEN, 8000]])
+            const invalidBatches : Array<[string, number[][], boolean[], string]> = [
+                ['mismatched sizes', [[1, 2]], [true, true], 'MultiClaim: Inconsistent lengths.'],
+                ['an empty array', [], [], 'MultiClaim: Empty loan index array.'],
+                ['an empty sub-array', [[1, 2], []], [true, true], 'MultiClaim: Empty loan index sub-array.'],
+            ]
+            for (const [title, loanIdxs, reinvest, message] of invalidBatches) {
+                it(`fails to claim a loan with ${title}`, async function () {
+                    const multiclaimContract = await multiclaimContractBlueprint.deploy()
 
-                const bits = approvalBits(['addLiquidity', 'claim'])
-                console.log('Bits:', bits)
-                await contract.connect(alice).setApprovals(multiclaimContract.address, bits)
-    
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-    
-                const loanAmount2 = 418
-                const repaymentAmount2 = 596
-    
-                const shares2 = Math.floor(repaymentAmount / (liquidity - loanAmount - loanAmount2) * shares)
-    
-                // Note that although claiming the second loan is done after claimining the first loan, the liqudiity isn't
-                // already updated with repaymentAmount. That's because the contract first computes all the repayments and
-                // then deposits the new liquidity at the end
-                const shares3 = Math.floor(repaymentAmount2 / (liquidity - loanAmount - loanAmount2) * (shares))
-    
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity, shares, REWARD_COEFFICIENT, 1
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-                
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
-    
-                await contract.connect(bob).repay(
-                    1,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).repay(
-                    2,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-
-                await expect(
-                    multiclaimContract.connect(alice).claimMultiple(
-                        contract.address,
-                        [[1, 2]],
-                        [1, 1], // Reinvest
-                        150
-                    )
-                ).to.be.revertedWith('MultiClaim: Inconsistent lengths.')
-            })
-
-            it('fails to claim a loan with mismatched sizes', async function () {
-                await setTime(0, contract)
-                const multiclaimContract = await multiclaimContractBlueprint.deploy()
-                const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[LOAN_CCY_TOKEN, 12000], [COLL_CCY_TOKEN, 8000]])
-
-                const bits = approvalBits(['addLiquidity', 'claim'])
-                console.log('Bits:', bits)
-                await contract.connect(alice).setApprovals(multiclaimContract.address, bits)
-    
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-    
-                const loanAmount2 = 418
-                const repaymentAmount2 = 596
-    
-                const shares2 = Math.floor(repaymentAmount / (liquidity - loanAmount - loanAmount2) * shares)
-    
-                // Note that although claiming the second loan is done after claimining the first loan, the liqudiity isn't
-                // already updated with repaymentAmount. That's because the contract first computes all the repayments and
-                // then deposits the new liquidity at the end
-                const shares3 = Math.floor(repaymentAmount2 / (liquidity - loanAmount - loanAmount2) * (shares))
-    
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity, shares, REWARD_COEFFICIENT, 1
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-                
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
-    
-                await contract.connect(bob).repay(
-                    1,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).repay(
-                    2,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-
-                await expect(
-                    multiclaimContract.connect(alice).claimMultiple(
-                        contract.address,
-                        [],
-                        [], // Reinvest
-                        150
-                    )
-                ).to.be.revertedWith('MultiClaim: Empty loan index array.')
-            })
-
-            it('fails to claim a loan with an empty array', async function () {
-                await setTime(0, contract)
-                const multiclaimContract = await multiclaimContractBlueprint.deploy()
-                const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[LOAN_CCY_TOKEN, 12000], [COLL_CCY_TOKEN, 8000]])
-
-                const bits = approvalBits(['addLiquidity', 'claim'])
-                console.log('Bits:', bits)
-                await contract.connect(alice).setApprovals(multiclaimContract.address, bits)
-    
-                const liquidity = 8000
-                const collateralPledge = 500
-                const shares = 1000 * liquidity / MIN_LIQUIDITY
-                // Precomputed
-                const loanAmount = 428
-                const repaymentAmount = 582
-    
-                const loanAmount2 = 418
-                const repaymentAmount2 = 596
-    
-                const shares2 = Math.floor(repaymentAmount / (liquidity - loanAmount - loanAmount2) * shares)
-    
-                // Note that although claiming the second loan is done after claimining the first loan, the liqudiity isn't
-                // already updated with repaymentAmount. That's because the contract first computes all the repayments and
-                // then deposits the new liquidity at the end
-                const shares3 = Math.floor(repaymentAmount2 / (liquidity - loanAmount - loanAmount2) * (shares))
-    
-                await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity, shares, REWARD_COEFFICIENT, 1
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-                
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount, shares, REWARD_COEFFICIENT, 2
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).borrow(bob.address, // onBehalfOf
-                        String(collateralPledge), 200, // minLoanLimit
-                        10000, // maxRepayLimit
-                        150, // deadline
-                        0 // referralCode
-                    )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
-    
-                await contract.connect(bob).repay(
-                    1,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-    
-                await contract.connect(bob).repay(
-                    2,
-                    bob.address
-                )
-    
-                await checkQuery('getPoolInfo', [],
-                    [
-                        LOAN_CCY_TOKEN, COLL_CCY_TOKEN, MAX_LOAN_PER_COLL, MIN_LOAN, LOAN_TENOR,
-                        liquidity - loanAmount - loanAmount2, shares, REWARD_COEFFICIENT, 3
-                    ]
-                )
-                await checkQuery('getLpInfo', [alice.address],
-                    [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
-                    ]
-                )
-
-                await expect(
-                    multiclaimContract.connect(alice).claimMultiple(
-                        contract.address,
-                        [[1, 2], []],
-                        [1, 1], // Reinvest
-                        150
-                    )
-                ).to.be.revertedWith('MultiClaim: Empty loan index sub-array.')
-            })
+                    await expect(
+                        multiclaimContract.connect(deployer).claimMultiple(contract.address, loanIdxs, reinvest, 150)
+                    ).to.be.revertedWith(message)
+                })
+            }
         })
 
         describe('emergency withdrawal', function() {
@@ -6000,9 +4993,7 @@ describe('test BasePool', function () {
 
                 await checkQuery('balanceOf', [alice.address], [String(20000)], loanCcyTokenContract)
 
-                const bits = approvalBits(['removeLiquidity'])
-
-                // await contract.connect(alice).setApprovals(emergencyWithdrawalContract.address, bits)
+                // Alice does not approve the EmergencyWithdrawal contract on the pool
                 await emergencyWithdrawalContract.connect(alice).approve(contract.address, bob.address)
 
                 await setTime(1 + MIN_LPING_PERIOD)
@@ -6025,7 +5016,7 @@ describe('test BasePool', function () {
                 const bits = approvalBits(['removeLiquidity'])
 
                 await contract.connect(alice).setApprovals(emergencyWithdrawalContract.address, bits)
-                // await emergencyWithdrawalContract.connect(alice).approve(contract.address, bob.address)
+                // Alice does not approve Bob as an escrow
 
                 await setTime(1 + MIN_LPING_PERIOD)
 
@@ -6040,7 +5031,7 @@ describe('test BasePool', function () {
             it('fails to trigger a withdrawal for someone that is not a LP', async function () {
                 const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 100000] ], [])
 
-                //await contract.connect(alice).addLiquidity(alice.address, '80000', 150, 0)
+                // Alice does not add any liquidity
 
                 const bits = approvalBits(['removeLiquidity'])
 
@@ -6205,16 +5196,7 @@ describe('test BasePool', function () {
         ]
         for (const setup of setups) {
             it(`tests loanTerms with ${JSON.stringify(setup)}`, async function () {
-                controllerContract = await controllerContractBlueprint.deploy(
-                    VOTE_TOKEN,
-                    PAUSE_THRESHOLD,
-                    UNPAUSE_THRESHOLD,
-                    WHITELIST_THRESHOLD,
-                    DEWHITELIST_THRESHOLD,
-                    String(SNAPSHOT_TOKEN_EVERY),
-                    String(CONTROLLER_LOCK_PERIOD),
-                    deployer.address
-                )
+                controllerContract = await deployController()
     
                 let setupCollateralToken = collCcyTokenContract
                 if (setup.decimals !== DECIMALS) {
@@ -6255,27 +5237,7 @@ describe('test BasePool', function () {
 
     describe('creatorFee', function () {
         it('checks that the Controller receives the creator fee', async function () {
-            controllerContract = await controllerContractBlueprint.deploy(
-                VOTE_TOKEN,
-                PAUSE_THRESHOLD,
-                UNPAUSE_THRESHOLD,
-                WHITELIST_THRESHOLD, 
-                DEWHITELIST_THRESHOLD,
-                String(SNAPSHOT_TOKEN_EVERY), 
-                String(CONTROLLER_LOCK_PERIOD),
-                deployer.address
-            )
-
-            expect(controllerContract.address).to.be.a('string')
-            expect(await controllerContract.voteToken()).to.be.deep.equal(VOTE_TOKEN)
-            expect(await controllerContract.pauseThreshold()).to.be.deep.equal(String(PAUSE_THRESHOLD))
-            expect(await controllerContract.unpauseThreshold()).to.be.deep.equal(String(UNPAUSE_THRESHOLD))
-            expect(await controllerContract.whitelistThreshold()).to.be.deep.equal(String(WHITELIST_THRESHOLD))
-            expect(await controllerContract.dewhitelistThreshold()).to.be.deep.equal(String(DEWHITELIST_THRESHOLD))
-            expect(await controllerContract.snapshotTokenEvery()).to.be.deep.equal(String(SNAPSHOT_TOKEN_EVERY))
-            expect(await controllerContract.lockPeriod()).to.be.deep.equal(String(CONTROLLER_LOCK_PERIOD))
-            expect(await controllerContract.vetoHolder()).to.be.deep.equal(String(deployer.address))
-
+            controllerContract = await deployController()
             contract = await createPoolThroughController({
                 creatorFee: MONE.mul(27).div(10000).toString(),
             })
@@ -6292,7 +5254,6 @@ describe('test BasePool', function () {
 
             const liquidity = 8000
             const collateralPledge = 1245
-            // Precomputed
             const creatorFee = Math.floor(collateralPledge * 0.0027)
 
             await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
@@ -6344,8 +5305,6 @@ describe('test BasePool', function () {
             )
 
             await setTime(0)
-
-            console.log('Completed deployment.')
 
             // Do a classic addLiquidity + borrow + repay + claim
 
@@ -6516,16 +5475,7 @@ describe('test BasePool', function () {
 
     describe('reward requests', function () {
         beforeEach(async function () {
-            controllerContract = await controllerContractBlueprint.deploy(
-                VOTE_TOKEN,
-                PAUSE_THRESHOLD,
-                UNPAUSE_THRESHOLD,
-                WHITELIST_THRESHOLD,
-                DEWHITELIST_THRESHOLD,
-                String(SNAPSHOT_TOKEN_EVERY),
-                String(CONTROLLER_LOCK_PERIOD),
-                deployer.address
-            )
+            controllerContract = await deployController()
 
             contract = await createPoolThroughController({
                 creatorFee: 0,
@@ -6588,8 +5538,6 @@ describe('test BasePool', function () {
 
             await checkQuery('lastRewardTimestamp', [alice.address], [time1])
             await checkQuery('lastTrackedLiquidity', [alice.address], [liquidity1])
-            //await controllerContract.waitForHeight(await contract.height())
-            //await controllerContract.waitForHeight((await contract.height()) + 1)
             await checkQuery('rewardBalance', [alice.address], [reward1], controllerContract)
 
             await setTime(time2)
@@ -6700,6 +5648,47 @@ describe('test BasePool', function () {
             ).to.be.revertedWith('No reward to collect.')
         })
 
+        describe('collection', function () {
+            const earnReward = async (alice, liquidity : number, duration : number) => {
+                await setTime(17)
+                await contract.connect(alice).addLiquidity(alice.address, String(liquidity), 10000, 0)
+                await setTime(17 + duration)
+                await contract.connect(alice).forceRewardUpdate(alice.address)
+            }
+
+            it('pays out the earned reward', async function () {
+                const [alice] = await newUsers([[LOAN_CCY_TOKEN, 100000]])
+                await earnReward(alice, 5321, 56)
+                const reward = Math.floor(56 * 5321 * 5.67)
+
+                await controllerContract.connect(alice).collectReward(false)
+
+                await checkQuery('balanceOf', [alice.address], [reward], voteTokenContract)
+                await checkQuery('rewardBalance', [alice.address], [0], controllerContract)
+            })
+
+            it('deposits the earned reward as voting power', async function () {
+                const [alice] = await newUsers([[LOAN_CCY_TOKEN, 100000]])
+                await earnReward(alice, 5321, 56)
+                const reward = Math.floor(56 * 5321 * 5.67)
+
+                await controllerContract.connect(alice).collectReward(true)
+
+                await checkQuery('voteTokenBalance', [alice.address], [reward], controllerContract)
+                await checkQuery('balanceOf', [alice.address], [0], voteTokenContract)
+                await checkQuery('rewardBalance', [alice.address], [0], controllerContract)
+            })
+
+            it('hands out only what is left when the reward supply is too small', async function () {
+                const [alice] = await newUsers([[LOAN_CCY_TOKEN, 100000]])
+                // 95000 * 1000 * 5.67 is more than the 100000000 deposited in beforeEach
+                await earnReward(alice, 95000, 1000)
+
+                await checkQuery('rewardBalance', [alice.address], [100000000], controllerContract)
+                await checkQuery('rewardSupply', [], [0], controllerContract)
+            })
+        })
+
         it('checks that rewards are distributed correctly with removeLiquidity', async function () {
             const [alice] = await newUsers([[LOAN_CCY_TOKEN, 100000]])
 
@@ -6774,8 +5763,6 @@ describe('test BasePool', function () {
             const liquidityBob = 2000
             const liquidity = liquidityAlice + liquidityBob
             const collateralPledge = 500
-            const sharesAlice = 1000 * liquidityAlice / MIN_LIQUIDITY
-            const sharesBob = Math.floor(liquidityBob / liquidityAlice * sharesAlice)
 
             // Precomputed
             const loanAmount = 428
@@ -6793,8 +5780,6 @@ describe('test BasePool', function () {
 
             const liquidityAlice2 = liquidityAlice - loanAlice
             const liquidityBob2 = liquidityBob - loanBob
-
-            //const shares2 = Math.floor((repaymentAmount - loanAmount) / (liquidity - loanAmount) * shares)
 
             await setTime(addLiquidityTime)
 
@@ -6827,7 +5812,6 @@ describe('test BasePool', function () {
                 1,
                 charlie.address
             )
-
 
             // Nothing changed
             await checkQuery('lastRewardTimestamp', [alice.address], [addLiquidityTime])
@@ -6907,8 +5891,6 @@ describe('test BasePool', function () {
             const liquidityAlice2 = liquidityAlice - loanAlice + repaymentAlice
             const liquidityBob2 = liquidityBob - loanBob + repaymentBob
 
-            //const shares2 = Math.floor((repaymentAmount - loanAmount) / (liquidity - loanAmount) * shares)
-
             await setTime(addLiquidityTime)
 
             await contract.connect(alice).addLiquidity(alice.address, String(liquidityAlice) ,150,0)
@@ -6939,7 +5921,6 @@ describe('test BasePool', function () {
                 1,
                 charlie.address
             )
-
 
             // Nothing changed
             await checkQuery('lastRewardTimestamp', [alice.address], [addLiquidityTime])
@@ -7028,7 +6009,6 @@ describe('test BasePool', function () {
 
             await contract.connect(alice).addLiquidity(alice.address, String(liquidity3 - liquidity2) ,10000,0)
 
-
             await checkQuery('lastRewardTimestamp', [alice.address], [time3])
             await checkQuery('lastTrackedLiquidity', [alice.address], [liquidity3])
             await checkQuery('rewardBalance', [alice.address], [reward1 + reward2 + reward3], controllerContract)
@@ -7038,10 +6018,7 @@ describe('test BasePool', function () {
             const [alice, bob] = await newUsers([[LOAN_CCY_TOKEN, 100000]], [])
 
             const bits = approvalBits(['forceRewardUpdate'])
-            console.log('Bits:', bits)
             await contract.connect(alice).setApprovals(bob.address, bits)
-
-            console.log('Approved')
 
             const coefficient = 5.67
 
@@ -7071,8 +6048,6 @@ describe('test BasePool', function () {
                     alice.address, // onBehalfOf
                 )
 
-            console.log('Forced update')
-
             await checkQuery('lastRewardTimestamp', [alice.address], [time2])
             await checkQuery('lastTrackedLiquidity', [alice.address], [liquidity2])
 
@@ -7081,9 +6056,6 @@ describe('test BasePool', function () {
             await setTime(time3)
 
             await contract.connect(alice).addLiquidity(alice.address, String(liquidity3 - liquidity2) ,10000,0)
-
-            
-            console.log('Added liquidity 2')
 
             await checkQuery('lastRewardTimestamp', [alice.address], [time3])
             await checkQuery('lastTrackedLiquidity', [alice.address], [liquidity3])
@@ -7094,7 +6066,6 @@ describe('test BasePool', function () {
             const [alice, bob] = await newUsers([[LOAN_CCY_TOKEN, 100000]], [])
 
             const bits = approvalBits(['repay', 'addLiquidity', 'removeLiquidity', 'claim'])
-            console.log('Bits:', bits)
             await contract.connect(alice).setApprovals(bob.address, bits)
 
             const time1 = 17
@@ -7219,10 +6190,6 @@ describe('test BasePool', function () {
             await setTime(171)
             const sharesRemovedAlice = Math.floor(sharesAlice * 0.17)
             const liquidityRemovedAlice = Math.floor(sharesRemovedAlice / totalShares() * (totalLiquidity() - MIN_LIQUIDITY))
-
-            console.log('Current liquidity:', totalLiquidity())
-            console.log('Current shares:', totalShares())
-            console.log('Removing', sharesRemovedAlice, 'shares and', liquidityRemovedAlice, 'liquidity')
 
             await contract.connect(alice).removeLiquidity(
                     alice.address,

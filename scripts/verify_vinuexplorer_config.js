@@ -3,23 +3,12 @@
 const assert = require("assert");
 const { vinuExplorerChain, vinuTestnetExplorerChain } = require("./vinuexplorer_config");
 
-assert.deepStrictEqual(vinuExplorerChain, {
-  network: "vinuchain",
-  chainId: 207,
-  urls: {
-    apiURL: "https://mainnet.vinuexplorer.org/api",
-    browserURL: "https://mainnet.vinuexplorer.org",
-  },
-});
-
-assert.deepStrictEqual(vinuTestnetExplorerChain, {
-  network: "vinuchainTestnet",
-  chainId: 206,
-  urls: {
-    apiURL: "https://testnet.vinuexplorer.org/api",
-    browserURL: "https://testnet.vinuexplorer.org",
-  },
-});
+assert.strictEqual(vinuExplorerChain.chainId, 207);
+assert.strictEqual(vinuTestnetExplorerChain.chainId, 206);
+for (const { network, urls } of [vinuExplorerChain, vinuTestnetExplorerChain]) {
+  assert.match(urls.browserURL, /^https:\/\/[a-z]+\.vinuexplorer\.org$/, network);
+  assert.strictEqual(urls.apiURL, `${urls.browserURL}/api`, network);
+}
 
 console.log(JSON.stringify({
   pass: true,

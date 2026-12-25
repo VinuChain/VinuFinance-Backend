@@ -5,6 +5,3 @@ graphviz==0.21
 prettytable==3.17.0
 slither-analyzer==0.11.4
 wcwidth==0.8.3
-
-# pysha3==1.0.2 was an unused legacy requirement. It has no Python 3.12 wheel;
-# Slither uses pycryptodome through its pinned crytic-compile dependency.
