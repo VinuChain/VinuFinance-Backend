@@ -35,7 +35,8 @@ function runAdvisories(scope, summaryHigh, advisories) {
   return spawnSync(process.execPath, [join(__dirname, "audit_gate.js"), input, scope], { encoding: "utf8" });
 }
 
-function braces(overrides = {}) {
+// The shape a dev-only, unpatched advisory takes. It once had an exception.
+function unpatchedDevHigh(overrides = {}) {
   return {
     module_name: "braces",
     severity: "high",
@@ -46,27 +47,21 @@ function braces(overrides = {}) {
   };
 }
 
-test("accepts the documented unpatched braces advisory under solidity-coverage in the full scope", () => {
-  assert.equal(runAdvisories("full", 1, [braces()]).status, 0);
+test("rejects an unpatched dev-only high advisory in both scopes", () => {
+  assert.equal(runAdvisories("full", 1, [unpatchedDevHigh()]).status, 1);
+  assert.equal(runAdvisories("production", 1, [unpatchedDevHigh()]).status, 1);
 });
 
-test("rejects the braces exception in the production scope", () => {
-  assert.equal(runAdvisories("production", 1, [braces()]).status, 1);
+test("rejects a high advisory that has no dependency path", () => {
+  assert.equal(runAdvisories("full", 1, [unpatchedDevHigh({ findings: [] })]).status, 1);
 });
 
-test("rejects braces reached through any other path", () => {
-  const other = braces({ findings: [{ paths: ["solidity-coverage>x>braces", "ethers>braces"] }] });
-  assert.equal(runAdvisories("full", 1, [other]).status, 1);
+test("rejects a high advisory record that the summary does not count", () => {
+  assert.equal(runAdvisories("full", 0, [unpatchedDevHigh()]).status, 1);
 });
 
-test("rejects braces once a patched version exists", () => {
-  assert.equal(runAdvisories("full", 1, [braces({ patched_versions: ">=3.0.4" })]).status, 1);
-});
-
-test("rejects a different high advisory on an approved path", () => {
-  assert.equal(runAdvisories("full", 1, [braces({ github_advisory_id: "GHSA-other" })]).status, 1);
-});
-
-test("rejects when the summary counts more high advisories than the records show", () => {
-  assert.equal(runAdvisories("full", 2, [braces()]).status, 1);
+test("accepts moderate advisories and still reports the summary", () => {
+  const result = runAdvisories("full", 0, [unpatchedDevHigh({ severity: "moderate" })]);
+  assert.equal(result.status, 0);
+  assert.equal(JSON.parse(result.stdout).pass, true);
 });
