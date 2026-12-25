@@ -8,6 +8,7 @@ import {MockFakeController} from "../../contracts/MockFakeController.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -171,12 +172,12 @@ contract FundSafetyTest is Test {
         uint256 minLoan
     ) internal returns (BasePool pool) {
         pool = new BasePool(
-            _tokens(loan, collateral),
+            tokenPair(loan, collateral),
             collDecimals,
             tenor,
             MAX_LOAN_PER_COLL,
-            _rates(),
-            _bounds(),
+            uintPair(R1, R2),
+            uintPair(BND1, BND2),
             minLoan,
             CREATOR_FEE,
             MIN_LIQUIDITY,
@@ -185,36 +186,12 @@ contract FundSafetyTest is Test {
         );
     }
 
-    function _tokens(IERC20 loan, IERC20 collateral) internal pure returns (IERC20[] memory tokens) {
-        tokens = new IERC20[](2);
-        tokens[0] = loan;
-        tokens[1] = collateral;
-    }
-
-    function _rates() internal pure returns (uint256[] memory rates) {
-        rates = new uint256[](2);
-        rates[0] = R1;
-        rates[1] = R2;
-    }
-
-    function _bounds() internal pure returns (uint256[] memory bounds) {
-        bounds = new uint256[](2);
-        bounds[0] = BND1;
-        bounds[1] = BND2;
-    }
-
-    function _approveAndFund(TestToken token, address account, uint256 amount, address spender) internal {
-        token.mintTo(account, amount);
-        vm.prank(account);
-        token.approve(spender, type(uint256).max);
-    }
-
     function test_initialLiquidityStrictReserve_fullExitAndReinit() public {
         TestToken loan = new TestToken("Loan", "LOAN");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
-        _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
+        loan.mintAndApprove(LP, MIN_LIQUIDITY * 3, address(pool));
 
         vm.startPrank(LP);
         vm.expectRevert(bytes("Initial liquidity must exceed minimum."));
@@ -248,14 +225,14 @@ contract FundSafetyTest is Test {
         ShortSafetyToken shortLoan = new ShortSafetyToken("Short", "SHORT");
         ZeroDecimalTestToken coll = new ZeroDecimalTestToken("Collateral", "COLL");
         BasePool shortPool = _pool(IERC20(address(shortLoan)), IERC20(address(coll)), IController(address(controller)), 0);
-        _approveAndFund(shortLoan, LP, MIN_LIQUIDITY * 2, address(shortPool));
+        shortLoan.mintAndApprove(LP, MIN_LIQUIDITY * 2, address(shortPool));
         vm.prank(LP);
         vm.expectRevert(bytes("Unsupported token behavior."));
         shortPool.addLiquidity(LP, MIN_LIQUIDITY + 1, block.timestamp, 0);
 
         RebaseSafetyToken rebasingLoan = new RebaseSafetyToken("Rebase", "REB");
         BasePool rebasePool = _pool(IERC20(address(rebasingLoan)), IERC20(address(coll)), IController(address(controller)), 0);
-        _approveAndFund(rebasingLoan, LP, MIN_LIQUIDITY * 2, address(rebasePool));
+        rebasingLoan.mintAndApprove(LP, MIN_LIQUIDITY * 2, address(rebasePool));
         rebasingLoan.setRebaseEnabled(true);
         vm.prank(LP);
         vm.expectRevert(bytes("Unsupported token behavior."));
@@ -263,7 +240,7 @@ contract FundSafetyTest is Test {
 
         CallbackSafetyToken callbackLoan = new CallbackSafetyToken("Callback", "CALL");
         BasePool callbackPool = _pool(IERC20(address(callbackLoan)), IERC20(address(coll)), IController(address(controller)), 0);
-        _approveAndFund(callbackLoan, LP, MIN_LIQUIDITY * 2, address(callbackPool));
+        callbackLoan.mintAndApprove(LP, MIN_LIQUIDITY * 2, address(callbackPool));
         callbackLoan.configureCallback(
             address(callbackPool),
             abi.encodeWithSelector(BasePool.addLiquidity.selector, LP, uint128(MIN_LIQUIDITY + 1), block.timestamp, 0)
@@ -279,7 +256,7 @@ contract FundSafetyTest is Test {
         ToggleFeeSafetyToken feeLoan = new ToggleFeeSafetyToken("Fee", "FEE");
         ZeroDecimalTestToken coll = new ZeroDecimalTestToken("Collateral", "COLL");
         BasePool pool = _pool(IERC20(address(feeLoan)), IERC20(address(coll)), IController(address(controller)), 0);
-        _approveAndFund(feeLoan, LP, MIN_LIQUIDITY * 4, address(pool));
+        feeLoan.mintAndApprove(LP, MIN_LIQUIDITY * 4, address(pool));
         vm.prank(LP);
         pool.addLiquidity(LP, MIN_LIQUIDITY * 3, block.timestamp, 0);
         feeLoan.setFeeEnabled(true);
@@ -296,7 +273,7 @@ contract FundSafetyTest is Test {
             IController(address(controller)),
             0
         );
-        _approveAndFund(recipientFeeLoan, LP, MIN_LIQUIDITY * 4, address(recipientFeePool));
+        recipientFeeLoan.mintAndApprove(LP, MIN_LIQUIDITY * 4, address(recipientFeePool));
         vm.prank(LP);
         recipientFeePool.addLiquidity(LP, MIN_LIQUIDITY * 3, block.timestamp, 0);
         recipientFeeLoan.setFeeEnabled(true);
@@ -308,7 +285,7 @@ contract FundSafetyTest is Test {
 
         RebaseSafetyToken rebasingLoan = new RebaseSafetyToken("Rebase", "REB");
         BasePool rebasePool = _pool(IERC20(address(rebasingLoan)), IERC20(address(coll)), IController(address(controller)), 0);
-        _approveAndFund(rebasingLoan, LP, MIN_LIQUIDITY * 2, address(rebasePool));
+        rebasingLoan.mintAndApprove(LP, MIN_LIQUIDITY * 2, address(rebasePool));
         vm.prank(LP);
         rebasePool.addLiquidity(LP, MIN_LIQUIDITY + 1, block.timestamp, 0);
         rebasingLoan.setRebaseEnabled(true);
@@ -324,10 +301,10 @@ contract FundSafetyTest is Test {
         ToggleFeeSafetyToken loan = new ToggleFeeSafetyToken("Loan", "LOAN");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
-        _approveAndFund(loan, LP, MIN_LIQUIDITY * 5, address(pool));
+        loan.mintAndApprove(LP, MIN_LIQUIDITY * 5, address(pool));
         vm.prank(LP);
         pool.addLiquidity(LP, MIN_LIQUIDITY * 3, block.timestamp, 0);
-        _approveAndFund(collateral, BORROWER, 20_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 20_000, address(pool));
 
         loan.setFeeEnabled(true);
         vm.warp(block.timestamp + 1);
@@ -341,7 +318,7 @@ contract FundSafetyTest is Test {
         (, , , , , , , , uint256 loanIdx) = pool.getPoolInfo();
         loanIdx -= 1;
         (uint128 repayment, , , , , ) = pool.loanIdxToLoanInfo(loanIdx);
-        _approveAndFund(loan, BORROWER, repayment * 2, address(pool));
+        loan.mintAndApprove(BORROWER, repayment * 2, address(pool));
         loan.setFeeEnabled(true);
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
@@ -351,17 +328,17 @@ contract FundSafetyTest is Test {
         ToggleFeeZeroSafetyToken feeCollateral = new ToggleFeeZeroSafetyToken("Fee collateral", "FCOLL");
         TestToken plainLoan = new TestToken("Plain loan", "PLOAN");
         BasePool repayPool = _pool(IERC20(address(plainLoan)), IERC20(address(feeCollateral)), IController(address(controller)), 0);
-        _approveAndFund(plainLoan, LP, MIN_LIQUIDITY * 3, address(repayPool));
+        plainLoan.mintAndApprove(LP, MIN_LIQUIDITY * 3, address(repayPool));
         vm.prank(LP);
         repayPool.addLiquidity(LP, MIN_LIQUIDITY * 2, block.timestamp, 0);
-        _approveAndFund(feeCollateral, BORROWER, 20_000, address(repayPool));
+        feeCollateral.mintAndApprove(BORROWER, 20_000, address(repayPool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         repayPool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (, , , , , , , , loanIdx) = repayPool.getPoolInfo();
         loanIdx -= 1;
         (repayment, , , , , ) = repayPool.loanIdxToLoanInfo(loanIdx);
-        _approveAndFund(plainLoan, BORROWER, repayment * 2, address(repayPool));
+        plainLoan.mintAndApprove(BORROWER, repayment * 2, address(repayPool));
         feeCollateral.setFeeEnabled(true);
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
@@ -371,10 +348,10 @@ contract FundSafetyTest is Test {
         ShortZeroSafetyToken shortCollateral = new ShortZeroSafetyToken("Short collateral", "SCOLL");
         TestToken shortLoan = new TestToken("Short loan", "SLOAN");
         BasePool borrowPool = _pool(IERC20(address(shortLoan)), IERC20(address(shortCollateral)), IController(address(controller)), 0);
-        _approveAndFund(shortLoan, LP, MIN_LIQUIDITY * 3, address(borrowPool));
+        shortLoan.mintAndApprove(LP, MIN_LIQUIDITY * 3, address(borrowPool));
         vm.prank(LP);
         borrowPool.addLiquidity(LP, MIN_LIQUIDITY * 2, block.timestamp, 0);
-        _approveAndFund(shortCollateral, BORROWER, 20_000, address(borrowPool));
+        shortCollateral.mintAndApprove(BORROWER, 20_000, address(borrowPool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         vm.expectRevert(bytes("Unsupported token behavior."));
@@ -386,7 +363,7 @@ contract FundSafetyTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockFakeController controller = new MockFakeController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
-        _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
+        loan.mintAndApprove(LP, MIN_LIQUIDITY * 3, address(pool));
 
         vm.startPrank(LP);
         pool.addLiquidity(LP, MIN_LIQUIDITY + 1, block.timestamp, 0);
@@ -404,7 +381,7 @@ contract FundSafetyTest is Test {
         Controller controller = new Controller(
             IERC20(address(voteToken)), 5000, 5000, 5000, 5000, 100, 0, address(this)
         );
-        _approveAndFund(voteToken, LP, 1_000, address(controller));
+        voteToken.mintAndApprove(LP, 1_000, address(controller));
 
         voteToken.setFeeEnabled(true);
         vm.startPrank(LP);
@@ -430,7 +407,7 @@ contract FundSafetyTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController rewardController = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(rewardController)), 0);
-        _approveAndFund(loan, LP, MIN_LIQUIDITY * 2, address(pool));
+        loan.mintAndApprove(LP, MIN_LIQUIDITY * 2, address(pool));
         vm.deal(LP, 1);
         vm.prank(LP);
         vm.expectRevert(bytes("Native value unsupported."));
@@ -440,9 +417,9 @@ contract FundSafetyTest is Test {
         Controller controller = new Controller(
             IERC20(address(voteToken)), 5000, 5000, 5000, 5000, 100, 0, address(this)
         );
-        _approveAndFund(voteToken, LP, 50, address(controller));
+        voteToken.mintAndApprove(LP, 50, address(controller));
         address voterTwo = address(0x2222);
-        _approveAndFund(voteToken, voterTwo, 50, address(controller));
+        voteToken.mintAndApprove(voterTwo, 50, address(controller));
         vm.prank(LP);
         controller.depositVoteToken(50);
         vm.prank(voterTwo);
@@ -468,9 +445,9 @@ contract FundSafetyTest is Test {
         );
         address voterTwo = address(0x2222);
         address voterThree = address(0x3333);
-        _approveAndFund(voteToken, LP, 1, address(controller));
-        _approveAndFund(voteToken, voterTwo, 1, address(controller));
-        _approveAndFund(voteToken, voterThree, 1, address(controller));
+        voteToken.mintAndApprove(LP, 1, address(controller));
+        voteToken.mintAndApprove(voterTwo, 1, address(controller));
+        voteToken.mintAndApprove(voterThree, 1, address(controller));
         vm.prank(LP);
         controller.depositVoteToken(1);
         vm.prank(voterTwo);
@@ -503,7 +480,7 @@ contract FundSafetyTest is Test {
             IController(address(controller)),
             0
         );
-        _approveAndFund(loan6, LP, MIN_LIQUIDITY * 3, address(loan6Pool));
+        loan6.mintAndApprove(LP, MIN_LIQUIDITY * 3, address(loan6Pool));
         vm.prank(LP);
         loan6Pool.addLiquidity(LP, MIN_LIQUIDITY * 2, block.timestamp, 0);
         (uint128 loan6Amount, , , , ) = loan6Pool.loanTerms(10_000);
@@ -544,7 +521,7 @@ contract FundSafetyTest is Test {
 
         // At the minimum valid loan, the low-liquidity rate peak must still
         // produce a repayment that fits LoanInfo.repayment (uint128).
-        uint256[] memory excessiveRates = _rates();
+        uint256[] memory excessiveRates = uintPair(R1, R2);
         excessiveRates[0] =
             ((uint256(type(uint128).max) - MIN_LOAN + 1) * 1e18 - 1) /
                 MIN_LOAN /
@@ -552,12 +529,12 @@ contract FundSafetyTest is Test {
             1;
         vm.expectRevert(bytes("Rate parameters too large."));
         new BasePool(
-            _tokens(IERC20(address(loan)), IERC20(address(collateral))),
+            tokenPair(IERC20(address(loan)), IERC20(address(collateral))),
             0,
             LOAN_TENOR,
             MAX_LOAN_PER_COLL,
             excessiveRates,
-            _bounds(),
+            uintPair(BND1, BND2),
             MIN_LOAN,
             CREATOR_FEE,
             MIN_LIQUIDITY,
@@ -571,10 +548,10 @@ contract FundSafetyTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
-        _approveAndFund(loan, LP, MIN_LIQUIDITY * 2 + 1, address(pool));
+        loan.mintAndApprove(LP, MIN_LIQUIDITY * 2 + 1, address(pool));
         vm.prank(LP);
         pool.addLiquidity(LP, MIN_LIQUIDITY * 2 + 1, block.timestamp, 0);
-        _approveAndFund(collateral, BORROWER, 10_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 10_000, address(pool));
 
         vm.expectRevert(bytes("Borrower must be sender."));
         vm.prank(BORROWER);
@@ -590,10 +567,10 @@ contract FundSafetyTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
-        _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
+        loan.mintAndApprove(LP, MIN_LIQUIDITY * 3, address(pool));
         vm.prank(LP);
         pool.addLiquidity(LP, MIN_LIQUIDITY * 2 + 1, block.timestamp, 0);
-        _approveAndFund(collateral, BORROWER, 10_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 10_000, address(pool));
 
         // `loanIdx` is a uint256 storage counter, but every recorded loan
         // feeds uint32-backed expiry/share cursors.
@@ -637,7 +614,7 @@ contract FundSafetyTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
-        _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
+        loan.mintAndApprove(LP, MIN_LIQUIDITY * 3, address(pool));
         vm.prank(LP);
         pool.addLiquidity(LP, MIN_LIQUIDITY * 2 + 1, block.timestamp, 0);
 

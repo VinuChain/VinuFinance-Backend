@@ -10,6 +10,12 @@ contract TestToken is ERC20 {
     function mintTo(address to, uint256 amount) external {
         _mint(to, amount);
     }
+
+    /// @notice Gives `account` tokens and lets `spender` spend any amount of them.
+    function mintAndApprove(address account, uint256 amount, address spender) external {
+        _mint(account, amount);
+        _approve(account, spender, type(uint256).max);
+    }
 }
 
 /// @notice Same token with 0 decimals, for pools whose collateral uses 0.

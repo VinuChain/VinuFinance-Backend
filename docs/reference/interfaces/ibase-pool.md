@@ -132,6 +132,21 @@ Emitted when claimed repayments are reinvested.
 
 ---
 
+### RewardDebtUpdated
+
+```solidity
+event RewardDebtUpdated(
+    address indexed account,
+    uint256 requested,
+    uint256 credited,
+    uint256 pendingDebt
+)
+```
+
+Emitted when a reward is not credited in full, and on every retry of uncredited rewards while the pool is whitelisted, even one that credits nothing. `requested` is the amount asked for in that call; `pendingDebt` is what is still owed.
+
+---
+
 ### ApprovalUpdate
 
 ```solidity

@@ -6,8 +6,8 @@ import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
 import {RewardInvariantHandler} from "./RewardInvariant.handler.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /**
  * @title RewardInvariantTest
@@ -54,23 +54,13 @@ contract RewardInvariantTest is Test {
         // saturating clamp in requestTokenDistribution is rarely hit.
         controller.setRewardSupply(type(uint128).max);
 
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loanCcy));
-        tokens[1] = IERC20(address(collCcy));
-        uint256[] memory rs = new uint256[](2);
-        rs[0] = R1;
-        rs[1] = R2;
-        uint256[] memory bnds = new uint256[](2);
-        bnds[0] = LIQUIDITY_BND_1;
-        bnds[1] = LIQUIDITY_BND_2;
-
         pool = new BasePool(
-            tokens,
+            tokenPair(loanCcy, collCcy),
             DECIMALS,
             LOAN_TENOR,
             MAX_LOAN_PER_COLL,
-            rs,
-            bnds,
+            uintPair(R1, R2),
+            uintPair(LIQUIDITY_BND_1, LIQUIDITY_BND_2),
             MIN_LOAN,
             CREATOR_FEE,
             MIN_LIQUIDITY,
@@ -78,7 +68,6 @@ contract RewardInvariantTest is Test {
             REWARD_COEFFICIENT
         );
 
-        // Set up actors: 3 LPs and 2 borrowers, all richly funded + approved.
         address[] memory lps = new address[](3);
         address[] memory borrowers = new address[](2);
         for (uint256 i = 0; i < 3; i++) {
@@ -94,7 +83,6 @@ contract RewardInvariantTest is Test {
             pool, controller, lps, borrowers
         );
 
-        // Target the handler for invariant fuzzing.
         bytes4[] memory selectors = new bytes4[](6);
         selectors[0] = handler.addLiquidity.selector;
         selectors[1] = handler.removeLiquidity.selector;
@@ -107,12 +95,8 @@ contract RewardInvariantTest is Test {
     }
 
     function _fund(address who) internal {
-        loanCcy.mintTo(who, type(uint128).max);
-        collCcy.mintTo(who, type(uint128).max);
-        vm.startPrank(who);
-        loanCcy.approve(address(pool), type(uint256).max);
-        collCcy.approve(address(pool), type(uint256).max);
-        vm.stopPrank();
+        loanCcy.mintAndApprove(who, type(uint128).max, address(pool));
+        collCcy.mintAndApprove(who, type(uint128).max, address(pool));
     }
 
     /**

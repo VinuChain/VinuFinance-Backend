@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/interfaces/IERC165.sol";
 
@@ -73,38 +74,26 @@ contract RewardWhitelistAccountingTest is Test {
     uint96 constant REWARD_COEFFICIENT = 1e15;
     address constant ALICE = address(0xA11CE);
 
-    function _newPool(
-        TestToken loan,
-        ZeroDecimalTestToken collateral,
-        ToggleRewardController controller
-    ) internal returns (BasePool pool) {
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loan));
-        tokens[1] = IERC20(address(collateral));
-        uint256[] memory rates = new uint256[](2);
-        rates[0] = 2e17;
-        rates[1] = 2e16;
-        uint256[] memory bounds = new uint256[](2);
-        bounds[0] = 5_000;
-        bounds[1] = 10_000;
+    TestToken loan;
+    ToggleRewardController controller;
+    BasePool pool;
+
+    function setUp() public {
+        vm.warp(1_000_000);
+        loan = new TestToken("Reward loan", "RWL");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
+        controller = new ToggleRewardController();
         pool = new BasePool(
-            tokens, 0, LOAN_TENOR, 1, rates, bounds, 200, 0, 5_000, IController(address(controller)), REWARD_COEFFICIENT
+            tokenPair(loan, collateral), 0, LOAN_TENOR, 1, uintPair(2e17, 2e16), uintPair(5_000, 10_000),
+            200, 0, 5_000, IController(address(controller)), REWARD_COEFFICIENT
         );
+
+        loan.mintAndApprove(ALICE, 6_000, address(pool));
+        vm.prank(ALICE);
+        pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
     }
 
     function test_dewhitelistUpdateRewhitelistCannotCreateCollectibleRewardDebt() public {
-        vm.warp(1_000_000);
-        TestToken loan = new TestToken("Reward loan", "RWL");
-        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
-        ToggleRewardController controller = new ToggleRewardController();
-        BasePool pool = _newPool(loan, collateral, controller);
-
-        loan.mintTo(ALICE, 6_000);
-        vm.startPrank(ALICE);
-        loan.approve(address(pool), type(uint256).max);
-        pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
-        vm.stopPrank();
-
         controller.setWhitelisted(false);
         vm.warp(1_000_100);
         vm.prank(ALICE);
@@ -127,18 +116,6 @@ contract RewardWhitelistAccountingTest is Test {
     }
 
     function test_unreadableWhitelistPreservesEligibleRewardDebt() public {
-        vm.warp(1_000_000);
-        TestToken loan = new TestToken("Reward loan", "RWL");
-        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
-        ToggleRewardController controller = new ToggleRewardController();
-        BasePool pool = _newPool(loan, collateral, controller);
-
-        loan.mintTo(ALICE, 6_000);
-        vm.startPrank(ALICE);
-        loan.approve(address(pool), type(uint256).max);
-        pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
-        vm.stopPrank();
-
         controller.setFailWhitelistRead(true);
         vm.warp(1_000_100);
         vm.prank(ALICE);

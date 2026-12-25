@@ -4,7 +4,7 @@
     "name": "VinuChain",
     "chainId": 207,
     "rpcUrl": "https://rpc.vinuchain.org",
-    "explorerUrl": "https://vinuexplorer.org",
+    "explorerUrl": "https://mainnet.vinuexplorer.org",
     "explorerApiUrl": "https://mainnet.vinuexplorer.org/api/v2",
     "nativeCurrency": "VC",
     "observedAt": "2026-08-30T05:52:02Z",
