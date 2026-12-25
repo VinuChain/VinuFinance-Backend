@@ -5,11 +5,8 @@
     "lib": ["es6", "dom"],
     "strict": false,
     "esModuleInterop": true,
-    "resolveJsonModule": true,
-    "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true
+    "skipLibCheck": true
   },
   "include": ["test/**/*"],
-  "exclude": ["node_modules"],
   "files": ["./hardhat.config.ts"]
 }
