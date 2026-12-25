@@ -94,7 +94,8 @@ contract RewardInvariantHandler is Test {
         address lp = _lp(lpSeed);
         // Keep the pool above minLiquidity at all times so that the
         // totalLiquidity - minLiquidity subtraction cannot mask the reward path
-        // under scrutiny. The first add must be >= minLiquidity; later adds may be small.
+        // under scrutiny. The first add must exceed minLiquidity (an equal
+        // one reverts, which is caught); later adds may be small.
         (, , , , , uint256 totalLiquidity, , , ) = pool.getPoolInfo();
         uint256 lo = totalLiquidity < MIN_LIQUIDITY ? MIN_LIQUIDITY : (MIN_LIQUIDITY / 1000);
         amount = uint128(bound(amount, lo, 1_000_000));
@@ -170,8 +171,9 @@ contract RewardInvariantHandler is Test {
 
         vm.prank(lp);
         try pool.claim(lp, idxs, reinvest, block.timestamp) {} catch (bytes memory reason) {
-            // No checked subtraction in claim depends on user data, so an arithmetic
-            // Panic(0x11) here means the reward decrement stopped saturating.
+            // The other checked subtractions in claim are guarded (see
+            // _cumulativeClaimAmount), so an arithmetic Panic(0x11) here points to
+            // the reward decrement.
             if (_isArithmeticPanic(reason)) {
                 claimUnderflowSeen = true;
                 rewardUnderflowContext = "claim: reward decrement reverted with Panic(0x11)";

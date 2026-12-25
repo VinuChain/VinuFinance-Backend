@@ -80,8 +80,8 @@ vulnerable to the same drift. Across the realistic add/remove/borrow/repay/claim
 reinvest sequences the harness explored, the fuzzer did **not** reach a claim-side
 underflow (claims occur within constant-share intervals whose tracker was set
 consistently). `test/foundry/RewardInvariant.t.sol` keeps an *active* regression
-guard (`invariant_claimNeverRevertsFromRewardUnderflow`) that turns red if a future
-change makes the claim site reachable.
+guard (`invariant_claimNeverRevertsFromRewardUnderflow`) that turns red if the
+claim decrement stops saturating and reverts.
 
 ### Fix applied (audit task P2)
 

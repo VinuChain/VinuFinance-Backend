@@ -18,9 +18,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  *
  * The Forwarder is the LP/borrower of record (_onBehalfOf == address(this)); it
  * holds the loan/collateral tokens and grants the pool allowance, because
- * addLiquidity/borrow pull funds from msg.sender (== this contract). Several
- * Forwarders driven by ONE EOA model one attacker controlling multiple positions
- * while sharing a single tx.origin-keyed guard entry.
+ * addLiquidity/borrow pull funds from msg.sender (== this contract).
  */
 contract Forwarder {
     BasePool public immutable pool;
@@ -49,17 +47,16 @@ contract Forwarder {
 /**
  * @title FlashLoanGuardTest
  * @notice Pins the invariant behind audit finding S5 — the same-block
- *         "add-then-borrow" flash-loan guard in BasePool and the (benign)
- *         clear-key asymmetry.
+ *         "add-then-borrow" flash-loan guard in BasePool, which removing
+ *         liquidity must not clear.
  *
  * The guard (`lastAddOfTxOrigin`, keyed by tx.origin):
  *   - SET   in _addLiquidity   : lastAddOfTxOrigin[tx.origin] = block.timestamp
  *   - CHECK in borrow          : reverts "Invalid operation." if
  *                                lastAddOfTxOrigin[tx.origin] == block.timestamp
- *   - (formerly) CLEARED in removeLiquidity, but keyed by _onBehalfOf — never
- *     tx.origin. That clear was dead w.r.t. the guard and was removed in S5; this
- *     test pins that removing it changed nothing AND that the guard cannot be
- *     bypassed via remove in the same block as a fresh add.
+ *   - (formerly) CLEARED in removeLiquidity, keyed by _onBehalfOf. S5 removed that
+ *     clear because it let an EOA acting for itself clear its own guard; test B pins
+ *     that a remove in the same block as a fresh add cannot bypass the guard.
  *
  * Because the guard stores the CURRENT block.timestamp and is compared against the
  * CURRENT block.timestamp, it auto-expires when the block advances; no explicit
