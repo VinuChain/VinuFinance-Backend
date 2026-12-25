@@ -255,7 +255,10 @@ Rollback is a release/configuration action, not a contract upgrade:
 ## Monitoring
 
 Run `reconcile-legacy.mjs --json` on a short fixed interval (for example, five
-minutes) from an isolated read-only worker. Alert on:
+minutes) from an isolated read-only worker. The scheduled GitHub workflow
+`legacy-reconciliation.yml` is an extra check and does not replace that worker: it asks
+for a run every hour, but GitHub delays or drops many of them, so hours can pass between
+two runs ([#44](https://github.com/VinuChain/VinuFinance-Backend/issues/44)). Alert on:
 
 - RPC failure, wrong chain, missing code, runtime-byte or runtime-hash drift;
 - a pool no longer whitelisted, unexpected pause state, config mismatch, or

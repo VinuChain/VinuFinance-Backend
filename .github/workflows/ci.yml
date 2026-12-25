@@ -176,8 +176,8 @@ jobs:
   # intentional tx.origin flash-loan guard and bonding-curve divide-before-multiply
   # in BasePool, partial tuple destructuring, and the test mocks) are all analyzed
   # and remain visible as advisory Slither output without failing the build.
-  # Pinned to slither 0.11.4 (the action container's Python<3.10 ceiling) for
-  # reproducibility; reuses the node-22 hardhat build via ignore-compile. This repo
+  # Pinned to slither 0.11.4 so that a new release cannot change the results;
+  # reuses the node-22 hardhat build via ignore-compile. This repo
   # is dual foundry+hardhat, so Slither is forced onto the hardhat framework
   # (artifacts/build-info) — otherwise crytic-compile auto-selects foundry and fails.
   slither:
