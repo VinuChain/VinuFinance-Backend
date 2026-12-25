@@ -5,6 +5,7 @@ import ethers from "ethers";
 import {
   BORROWER,
   BORROW_TX,
+  HASH,
   OWNER,
   SHARES,
   controller,
@@ -80,6 +81,7 @@ test("a head that is not a block number, or a receipt of the wrong shape, ends t
     ["eth_getTransactionReceipt", { ...receipt, logs: {} }],
     ["eth_getTransactionReceipt", { ...receipt, blockNumber: undefined }],
     ["eth_getTransactionReceipt", { ...receipt, transactionHash: undefined }],
+    ["eth_getTransactionReceipt", { ...receipt, transactionHash: HASH }],
   ]) {
     const run = await withAnswer(method, result);
     assert.match(run.error?.message ?? `exit ${run.code}`, new RegExp(`RPC ${method} returned an invalid answer`), JSON.stringify(result));
