@@ -137,6 +137,7 @@ test("a failed read ends the waits of parallel requests", async () => {
   failSecond();
   await Promise.all(both);
   assert.ok(performance.now() - startedAt < 1_000);
+  assert.ok(rpc.waitedMs < 1_000, "only the time really waited is counted");
 });
 
 test("waits for the RPC do not use up the analytics time budget", async () => {
@@ -254,10 +255,12 @@ function explorerResult(url) {
 }
 
 // intercept(index, method) may replace the answer to one RPC request.
-async function reconcile(t, { intercept = () => undefined, explorer = explorerResult, args = [], maxAttempts = 2 } = {}) {
+async function reconcile(t, { intercept = () => undefined, explorer = explorerResult, args = [], maxAttempts = 2, backoffMs = FAST.backoffMs } = {}) {
   const requests = [];
   const output = [];
+  const stderr = [];
   const logged = t.mock.method(console, "log", (text) => output.push(text));
+  const warned = t.mock.method(console, "error", (text) => stderr.push(text));
   const fetchImpl = async (url, init) => {
     if (!url.startsWith(URL_UNDER_TEST)) return explorer(url);
     const { method, params } = JSON.parse(init.body);
@@ -265,12 +268,13 @@ async function reconcile(t, { intercept = () => undefined, explorer = explorerRe
     return intercept(requests.length - 1, init.body) ?? ok(rpcResult(method, params));
   };
   try {
-    const code = await main(["--json", "--rpc-url", URL_UNDER_TEST, "--manifest", manifestPath, ...args], { fetchImpl, rpcOptions: { ...FAST, maxAttempts } });
-    return { code, requests, report: JSON.parse(output.join("")) };
+    const code = await main(["--json", "--rpc-url", URL_UNDER_TEST, "--manifest", manifestPath, ...args], { fetchImpl, rpcOptions: { backoffMs, maxAttempts } });
+    return { code, requests, stderr, report: JSON.parse(output.join("")) };
   } catch (error) {
-    return { error, requests, output };
+    return { error, requests, stderr, output };
   } finally {
     logged.mock.restore();
+    warned.mock.restore();
   }
 }
 
@@ -282,6 +286,22 @@ test("a complete run passes and only reads", async (t) => {
   assert.equal(report.summary.analyticsAvailability, "AVAILABLE");
   assert.equal(report.lpPositions.pools[0].positions[0].fullExit.status, "SUCCESS");
   assert.deepEqual([...new Set(requests)].sort(), READ_METHODS);
+});
+
+test("every run prints its RPC counts to stderr", async (t) => {
+  const plain = await reconcile(t);
+  const sent = plain.requests.length;
+  assert.deepEqual(plain.stderr, [`reconcile-legacy: RPC requests ${sent}, HTTP 429 answers 0, retries 0, total wait 0.0s`]);
+
+  // Sequential reads, so each of the three answers starts its own pause.
+  const some = await reconcile(t, { intercept: (index) => ([0, 2, 4].includes(index) ? limited() : undefined), backoffMs: 100 });
+  assert.equal(some.code, plain.code);
+  const [, wait] = some.stderr.join("\n").match(new RegExp(`^reconcile-legacy: RPC requests ${sent + 3}, HTTP 429 answers 3, retries 3, total wait (\\d+\\.\\d)s$`)) ?? [];
+  assert.ok(wait >= 0.3 && wait <= 0.4, some.stderr.join("\n"));
+
+  const failed = await reconcile(t, { intercept: () => limited() });
+  assert.match(failed.error.message, /RPC HTTP 429/);
+  assert.deepEqual(failed.stderr, ["reconcile-legacy: RPC requests 2, HTTP 429 answers 2, retries 1, total wait 0.0s"]);
 });
 
 test("rate limits that end do not change the report", async (t) => {
@@ -324,7 +344,10 @@ test("the command exits 1 with the reason and no report", async () => {
     const run = await new Promise((done) => execFile(process.execPath, [script, "--json", "--rpc-url", `http://127.0.0.1:${server.address().port}`], (error, stdout, stderr) => done({ code: error?.code, stdout, stderr })));
     assert.equal(run.code, 1);
     assert.equal(run.stdout, "");
-    assert.match(run.stderr, /^reconcile-legacy: RPC HTTP 429: the next retry of eth_chainId/);
+    assert.deepEqual(run.stderr.trim().split(/\r?\n/), [
+      "reconcile-legacy: RPC requests 1, HTTP 429 answers 1, retries 0, total wait 0.0s",
+      "reconcile-legacy: RPC HTTP 429: the next retry of eth_chainId would exceed the total limit of 900000ms",
+    ]);
   } finally {
     server.close();
   }

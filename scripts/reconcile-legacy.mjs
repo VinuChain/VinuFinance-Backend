@@ -433,6 +433,9 @@ class RpcClient {
     this.nextId = 1;
     this.resumeAt = 0;
     this.waitedMs = 0;
+    this.requestsSent = 0;
+    this.rateLimited = 0;
+    this.retries = 0;
     this.failure = undefined;
     this.stop = new AbortController();
   }
@@ -442,8 +445,16 @@ class RpcClient {
   // A JSON-RPC error is different: it is the node's answer, such as a revert.
   fail(message) {
     this.failure ??= new Error(message);
+    // The rest of a pause that ends early was not waited.
+    this.waitedMs -= Math.max(0, this.resumeAt - Date.now());
+    this.resumeAt = 0;
     this.stop.abort();
     return this.failure;
+  }
+
+  // Counts only: this line goes to public logs.
+  summary() {
+    return `RPC requests ${this.requestsSent}, HTTP 429 answers ${this.rateLimited}, retries ${this.retries}, total wait ${(this.waitedMs / 1_000).toFixed(1)}s`;
   }
 
   assertReadable() {
@@ -472,6 +483,8 @@ class RpcClient {
       await this.waitForRateLimit();
       const remainingMs = this.deadline - Date.now();
       if (remainingMs <= 0) throw this.fail(`RPC reads exceeded the total limit of ${this.totalMs}ms`);
+      this.requestsSent += 1;
+      if (attempt > 1) this.retries += 1;
       let response;
       let payload;
       try {
@@ -491,6 +504,7 @@ class RpcClient {
         return payload?.result;
       }
       if (response.status !== 429) throw this.fail(`RPC HTTP ${response.status}`);
+      this.rateLimited += 1;
       if (attempt >= this.maxAttempts) throw this.fail(`RPC HTTP 429: still rate limited after ${attempt} attempts of ${method}`);
       const backoffMs = Math.min(this.backoffMs * 2 ** (attempt - 1), RPC_MAX_BACKOFF_MS) * (1 + Math.random() / 4);
       const resumeAt = Date.now() + Math.max(backoffMs, retryAfterMs(response.headers.get("retry-after")));
@@ -1671,6 +1685,15 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, rpcOptions
   }
 
   const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl, { fetchImpl, ...rpcOptions });
+  try {
+    return await reconcile(args, manifest, rpc, fetchImpl);
+  } finally {
+    // On stderr, so stdout stays pure JSON.
+    console.error(`reconcile-legacy: ${rpc.summary()}`);
+  }
+}
+
+async function reconcile(args, manifest, rpc, fetchImpl) {
   const tag = blockTag(args.block);
   const maxLoans = Number(args.maxLoans ?? 1000);
   if (!Number.isInteger(maxLoans) || maxLoans < 0 || maxLoans > 100_000) throw new Error("--max-loans must be an integer from 0 to 100000");

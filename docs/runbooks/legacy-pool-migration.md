@@ -63,6 +63,10 @@ the RPC fails in another way (other HTTP errors, timeouts, invalid responses), t
 command prints the reason, writes no report and exits 1. A read without a
 valid answer is never reported as a reverted exit, a zero or a warning.
 
+Every run, successful or not, prints one line to stderr with the number of RPC
+requests sent, HTTP 429 answers and retries, and the total wait. It is not an
+error. Use the exit code to tell whether a run failed.
+
 This is a current-deployment analytics ledger, not a generic historical
 claims-liability engine. It reports the bounded `Reward` and `TokenClaimed`
 event totals and the exact current LP positions known by the reconciler; a

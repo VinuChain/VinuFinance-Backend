@@ -43,6 +43,7 @@ jobs:
           node scripts/reconcile-legacy.mjs --json --rpc-url "$LEGACY_RPC_URL" > "$RUNNER_TEMP/legacy-reconciliation.json" 2> "$RUNNER_TEMP/legacy-reconciliation.stderr"
           exit_code=$?
           set -e
+          cat "$RUNNER_TEMP/legacy-reconciliation.stderr"
 
           REPORT_PATH="$RUNNER_TEMP/legacy-reconciliation.json" SUMMARY_PATH="$GITHUB_STEP_SUMMARY" node --input-type=module - <<'NODE'
           import { appendFileSync, readFileSync } from "node:fs";
@@ -81,7 +82,6 @@ jobs:
           if [ "$exit_code" -eq 0 ] || [ "$exit_code" -eq 2 ]; then
             echo "Legacy reconciliation completed with exit $exit_code."
           else
-            cat "$RUNNER_TEMP/legacy-reconciliation.stderr"
             echo "::error::Legacy reconciliation failed with exit $exit_code; inspect the JSON and stderr artifacts."
             exit "$exit_code"
           fi
