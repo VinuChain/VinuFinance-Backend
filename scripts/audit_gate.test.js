@@ -79,26 +79,26 @@ test("rejects summary-only high and critical advisories", () => {
 });
 
 test("rejects high and critical records that the summary does not count", () => {
-  const high = assertRejectedReport(runRecords([advisory(), summary()]));
-  assert.equal(high.unapprovedHigh.length, 1);
-  assert.deepEqual(high.lowerSeverity, []);
-  const critical = assertRejectedReport(runRecords([advisory({ severity: "critical" }), summary()]));
-  assert.equal(critical.critical.length, 1);
-  assert.deepEqual(critical.lowerSeverity, []);
+  const highReport = assertRejectedReport(runRecords([advisory(), summary()]));
+  assert.equal(highReport.high.length, 1);
+  assert.deepEqual(highReport.lowerSeverity, []);
+  const criticalReport = assertRejectedReport(runRecords([advisory({ severity: "critical" }), summary()]));
+  assert.equal(criticalReport.critical.length, 1);
+  assert.deepEqual(criticalReport.lowerSeverity, []);
 });
 
 test("rejects an unpatched dev-only high advisory in both scopes", () => {
   for (const scope of ["full", "production"]) {
     const report = assertRejectedReport(runRecords([advisory(), summary({ high: 1 })], scope));
     assert.equal(report.scope, scope);
-    assert.equal(report.unapprovedHigh[0].path, "dev-tool>example");
+    assert.deepEqual(report.high[0].paths, ["dev-tool>example"]);
   }
 });
 
 test("rejects a high advisory that has no dependency path, even if the summary does not count it", () => {
   for (const findings of [undefined, [], [{}], [{ paths: [] }]]) {
     const report = assertRejectedReport(runRecords([advisory({ findings }), summary()]));
-    assert.match(report.unapprovedHigh[0].reason, /no dependency path/);
+    assert.deepEqual(report.high[0].paths, []);
   }
 });
 

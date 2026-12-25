@@ -41,8 +41,7 @@ repository and not yet patched. It is not reachable here and is tracked in
 [#24](https://github.com/VinuChain/VinuFinance-Backend/issues/24).
 
 There are no approved exceptions: any high or critical advisory fails the gate
-in both scopes. The former `braces` exception was removed after its advisory,
-GHSA-vfj7-8cjw-p6xm, was withdrawn on 2026-10-23.
+in both scopes.
 
 ## Out-of-range security resolutions
 
