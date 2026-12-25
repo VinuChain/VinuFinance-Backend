@@ -6,6 +6,7 @@ import type { Contract, ContractFactory } from "ethers";
 
 import hre from 'hardhat'
 import { ethers } from "hardhat"
+import { encodePoolCreationParams } from "../scripts/pool_params"
 
 chai.use(chaiAsPromised);
 const expect = chai.expect
@@ -65,20 +66,6 @@ const CONTROLLER_LOCK_PERIOD = 10
 // non-zero value re-runs every scenario with the reward bookkeeping fully active.
 const REWARD_COEFFICIENT = process.env.REWARD_COEFFICIENT ?? '0'
 
-const POOL_CONSTRUCTOR_ARGS_ABI = [
-    'address[]',
-    'uint256',
-    'uint256',
-    'uint256',
-    'uint256[]',
-    'uint256[]',
-    'uint256',
-    'uint256',
-    'uint256',
-    'address',
-    'uint96',
-]
-
 const createPoolThroughController = async (overrides: {
     collateralToken?: string
     collTokenDecimals?: number | string
@@ -90,9 +77,9 @@ const createPoolThroughController = async (overrides: {
     minLiquidity?: string | number
     rewardCoefficient?: string
 } = {}) => {
-    const params = {
-        loanToken: LOAN_CCY_TOKEN,
-        collateralToken: COLL_CCY_TOKEN,
+    const { collateralToken = COLL_CCY_TOKEN, ...params } = overrides
+    const encodedParams = encodePoolCreationParams(contractBlueprint, {
+        tokens: [LOAN_CCY_TOKEN, collateralToken],
         collTokenDecimals: DECIMALS,
         loanTenor: LOAN_TENOR,
         maxLoanPerColl: MAX_LOAN_PER_COLL,
@@ -103,21 +90,8 @@ const createPoolThroughController = async (overrides: {
         minLiquidity: MIN_LIQUIDITY,
         poolController: controllerContract.address,
         rewardCoefficient: REWARD_COEFFICIENT,
-        ...overrides,
-    }
-    const encodedParams = ethers.utils.defaultAbiCoder.encode(POOL_CONSTRUCTOR_ARGS_ABI, [
-        [params.loanToken, params.collateralToken],
-        params.collTokenDecimals,
-        params.loanTenor,
-        params.maxLoanPerColl,
-        params.rs,
-        params.liquidityBnds,
-        params.minLoan,
-        params.creatorFee,
-        params.minLiquidity,
-        params.poolController,
-        params.rewardCoefficient,
-    ])
+        ...params,
+    })
     // Production uses ~5m gas; this explicit ceiling stays below EIP-7825's
     // 2^24 cap while also admitting coverage instrumentation.
     const tx = await controllerContract.createPool(contractBlueprint.bytecode, encodedParams, { gasLimit: 16_000_000 })

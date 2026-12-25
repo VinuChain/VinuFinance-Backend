@@ -9,7 +9,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["test/**/*"],
+  "include": ["scripts/**/*", "test/**/*"],
   "exclude": ["node_modules"],
   "files": ["./hardhat.config.ts"]
 }
