@@ -6,12 +6,15 @@ A helper contract that allows approved escrows to withdraw funds on behalf of us
 
 ## Overview
 
-EmergencyWithdrawal provides a safety mechanism for users who cannot access their wallets. An approved escrow (like a trusted party or multisig) can withdraw the user's liquidity and return it to them.
+EmergencyWithdrawal lets an approved escrow (like a trusted party or multisig) withdraw a user's liquidity from a pool and send it to the user's own wallet.
+
+This does not recover funds from a lost wallet: the tokens always go to the wallet that approved the escrow.
+
+On the live pools, approvals [work differently](../../README.md#current-source-and-live-pools).
 
 ## Use Cases
 
-- **Lost Private Key**: User can recover funds via approved escrow
-- **Smart Contract Wallet Issue**: Backup recovery mechanism
+- **Smart Contract Wallet Issue**: The wallet can still receive tokens but cannot call the pool
 - **Institutional Custody**: Compliance or legal requirements
 
 ## Security Model
@@ -45,6 +48,7 @@ EmergencyWithdrawal provides a safety mechanism for users who cannot access thei
 - Funds are always transferred to the original user
 - Each pool requires separate approval
 - User can unapprove at any time
+- An approval works once: a successful withdrawal removes it
 
 ## Functions
 
@@ -123,8 +127,9 @@ exit's entitlement lookup scale with array length.
 - User must have LP shares in the pool
 
 **Effects:**
-1. Calls `pool.removeLiquidity()` for the user's currently removable shares
-2. Transfers received tokens to `_onBehalfOf` (not caller)
+1. Removes the escrow's approval and emits `Unapproved`
+2. Calls `pool.removeLiquidity()` for the user's currently removable shares
+3. Transfers received tokens to `_onBehalfOf` (not caller)
 
 **Reverts if:**
 - Caller not approved as escrow
@@ -173,7 +178,7 @@ event Unapproved(
 )
 ```
 
-Emitted when a user revokes escrow approval.
+Emitted when a user revokes escrow approval, or when a withdrawal uses it up.
 
 ---
 

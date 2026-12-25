@@ -24,7 +24,7 @@ The contracts are based on Myso Finance v1 with additional features. See [Securi
 
 ### What blockchain is VinuFinance on?
 
-VinuFinance is deployed on **VinuChain** (Chain ID: 207).
+VinuFinance is deployed on **VinuChain** (Chain ID: 207). The live pools run an older version of the contracts, which [differs from these pages](../README.md#current-source-and-live-pools).
 
 ## For Borrowers
 
@@ -57,7 +57,7 @@ Interest rates are calculated at borrow time based on pool utilization. Higher u
 
 ### What if the pool is paused?
 
-If paused, you cannot take new loans, but you can still repay existing loans to reclaim collateral.
+You cannot take new loans, deposit or reinvest claims. You can still repay loans, remove liquidity and claim without reinvesting.
 
 ## For Liquidity Providers
 
@@ -83,7 +83,7 @@ Your Return = (Your Shares / Total Shares) × Loan Returns
 
 ### Can I withdraw anytime?
 
-You can withdraw liquidity that isn't locked in active loans. After the 120-second minimum period, you can remove your shares. However, if most liquidity is lent out, you may need to wait for loans to settle.
+You can remove your shares any time after the 120-second minimum period. You receive your share of the pool's unlent liquidity above its `minLiquidity` reserve. Your part of the loans made while you held shares stays claimable once they settle.
 
 ### What's the minimum lock period?
 
@@ -108,7 +108,7 @@ Reinvesting (`_isReinvested = true`) compounds your returns by automatically add
 ### What can governance control?
 
 - **PAUSE/UNPAUSE** - Emergency stop for pools
-- **WHITELIST/DEWHITELIST** - Enable/disable LP rewards for pools
+- **WHITELIST/DEWHITELIST** - Allow or stop deposits, borrowing, claim reinvestment and LP rewards for pools
 
 ### How do I earn protocol revenue?
 
@@ -116,7 +116,7 @@ Deposit governance tokens and claim your share of accumulated fees via `claimTok
 
 ### What is the veto holder?
 
-A special address that must approve WHITELIST/DEWHITELIST proposals. This provides an extra safety layer for reward distribution.
+A special address that must approve WHITELIST proposals. This provides an extra safety layer for reward distribution.
 
 ## Technical
 
@@ -130,16 +130,6 @@ Any ERC20 token can be used for loan currency or collateral. However, tokens sho
 - Standard ERC20 (no fee-on-transfer, rebasing, etc.)
 - Have sufficient liquidity for price discovery
 - Be verified and trusted
-
-### What are the gas costs?
-
-| Operation | Approximate Gas |
-|-----------|-----------------|
-| Add Liquidity | ~200,000 |
-| Remove Liquidity | ~150,000 |
-| Borrow | ~250,000 |
-| Repay | ~150,000 |
-| Claim (per loan) | ~50,000 |
 
 ### Is there a frontend?
 
@@ -165,24 +155,17 @@ The pool doesn't have enough liquidity for your loan request. Try:
 
 You're trying to call a controller-only function. Only the Controller contract can pause/unpause pools.
 
-### "Deadline passed"
+### "Past deadline."
 
 Your transaction deadline has expired. Submit a new transaction with a future deadline.
-
-### "Loan tenor too small"
-
-The pool's loan duration is below the minimum (86,400 seconds = 1 day).
 
 ### "Too early to remove"
 
 You must wait at least 120 seconds after depositing before removing liquidity.
 
-### "Nothing to claim"
+### A claim fails
 
-Either:
-- You've already claimed from these loans
-- The loans haven't settled yet
-- You weren't an LP when these loans were made
+See [Claiming: Troubleshooting](../guides/claiming.md#troubleshooting) for what each message means.
 
 ### Transaction reverts without reason
 
@@ -195,7 +178,6 @@ Either:
 
 ### Where can I get support?
 
-- **Documentation**: You're reading it!
 - **Discord**: Join the VinuFinance community
 - **Twitter**: @VinuFinance
 - **GitHub**: Report issues on the repository

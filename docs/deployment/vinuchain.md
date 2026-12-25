@@ -2,7 +2,7 @@
 
 This guide covers VinuFinance deployment specifics for VinuChain.
 
-> **Legacy mainnet warning:** The examples below are illustrative deployment
+> **Legacy mainnet warning:** The values below are example deployment
 > inputs, not the immutable mainnet deployment. For exact legacy addresses,
 > constructor arguments, decimals, runtime hashes, and verification status use
 > [`legacy-vinuchain.md`](legacy-vinuchain.md) and
@@ -28,7 +28,7 @@ This guide covers VinuFinance deployment specifics for VinuChain.
 | Explorer | https://testnet.vinuexplorer.org |
 
 Hardhat registers this network as `vinuchainTestnet` and reads an optional
-`VINUCHAIN_TESTNET_RPC_URL` override. The production script below is guarded to
+`VINUCHAIN_TESTNET_RPC_URL` override. The production script is guarded to
 chain ID `207` and must never be used to deploy this mainnet configuration to
 testnet. Run `yarn test:deployment` for the production-equivalent local
 rehearsal; it deploys only mock tokens and real protocol contracts to the
@@ -36,31 +36,10 @@ ephemeral Hardhat chain and submits no testnet or mainnet transactions.
 
 ## Network Configuration
 
-### Hardhat Config
-
-```javascript
-// hardhat.config.ts (simplified network excerpt)
-module.exports = {
-    networks: {
-        vinuchain: {
-            url: process.env.VINUCHAIN_RPC_URL || "https://rpc.vinuchain.org",
-            chainId: 207,
-            accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : [],
-            gasPrice: "auto"
-        },
-        vinuchainTestnet: {
-            url: process.env.VINUCHAIN_TESTNET_RPC_URL || "https://testnet-rpc.vinuchain.org",
-            chainId: 206,
-            accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : []
-        }
-    }
-};
-```
-
-Build and deploy from the pinned toolchain: solc `0.8.36`, EVM target
-`cancun`, optimizer enabled with `200` runs, Yul enabled, and metadata bytecode
-hash `none`. These settings are also pinned in `foundry.toml`; run
-`yarn verify:compiler` before a release to compare both artifact pipelines.
+Both networks are defined in [`hardhat.config.ts`](../../hardhat.config.ts).
+Before a release, run `yarn verify:compiler` to compare the Hardhat and Foundry
+artifacts, which share the
+[pinned compiler settings](../guides/local-development.md#2-install-dependencies).
 
 ### MetaMask Setup
 
@@ -84,153 +63,18 @@ Add VinuChain to MetaMask:
 | USDT | `0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41` | 6 |
 | VINU (Governance) | `0x00c1E515EA9579856304198EFb15f525A0bb50f6` | 18 |
 
-## Deployment Script
-
-### Complete Deployment (historical illustrative example)
-
-```javascript
-// illustrative constructor sequence; the executable script is scripts/deploy.prod.ts
-const { ethers } = require("hardhat");
-
-async function main() {
-    const [deployer] = await ethers.getSigners();
-    console.log("Deploying to VinuChain with:", deployer.address);
-    console.log("Balance:", ethers.utils.formatEther(
-        await deployer.getBalance()
-    ), "VC");
-
-    // Token addresses
-    const VINU_ADDRESS = "0x00c1E515EA9579856304198EFb15f525A0bb50f6";
-    const WVC_ADDRESS = "0xEd8c5530a0A086a12f57275728128a60DFf04230";
-    const USDT_ADDRESS = "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41";
-
-    // Controller derives and stores the exact BasePool creation-code hash
-    // internally; do not pass a hash constructor argument.
-    console.log("\n1. Deploying Controller...");
-    const Controller = await ethers.getContractFactory("Controller");
-    const controller = await Controller.deploy(
-        VINU_ADDRESS,         // _voteToken
-        5000,                 // _pauseThreshold (50%)
-        5000,                 // _unpauseThreshold
-        5000,                 // _whitelistThreshold
-        5000,                 // _dewhitelistThreshold
-        86400,                // _snapshotEvery (1 day)
-        604800,               // _lockPeriod (7 days)
-        deployer.address      // _vetoHolder (temporary)
-    );
-    await controller.deployed();
-    console.log("Controller:", controller.address);
-
-    // Create BasePool through Controller so its construction provenance is
-    // recorded before governance can whitelist it.
-    console.log("\n2. Creating BasePool (USDT/WVC) through Controller...");
-    const BasePool = await ethers.getContractFactory("BasePool");
-    const encodedPool = ethers.utils.defaultAbiCoder.encode([
-        "address[]", "uint256", "uint256", "uint256", "uint256[]", "uint256[]",
-        "uint256", "uint256", "uint256", "address", "uint96",
-    ], [[USDT_ADDRESS, WVC_ADDRESS], 18, 2592000,
-        ethers.utils.parseUnits("0.5", 6),
-        [ethers.utils.parseUnits("0.15", 18), ethers.utils.parseUnits("0.02", 18)],
-        [ethers.utils.parseUnits("10000", 6), ethers.utils.parseUnits("100000", 6)],
-        ethers.utils.parseUnits("100", 6), ethers.utils.parseUnits("0.01", 18),
-        ethers.utils.parseUnits("1000", 6), controller.address, ethers.utils.parseUnits("1", 18)
-    ]);
-    const poolTx = await controller.createPool(BasePool.bytecode, encodedPool, { gasLimit: 8_000_000 });
-    const poolReceipt = await poolTx.wait();
-    const poolEvent = poolReceipt.events.find((item) => item.event === "PoolCreated");
-    if (!poolEvent) throw new Error("PoolCreated event missing");
-    const pool = BasePool.attach(poolEvent.args.pool);
-    console.log("BasePool (USDT/WVC):", pool.address);
-
-    // Deploy helpers
-    console.log("\n3. Deploying helpers...");
-    const MultiClaim = await ethers.getContractFactory("MultiClaim");
-    const multiClaim = await MultiClaim.deploy();
-    await multiClaim.deployed();
-    const multiClaimReceipt = await multiClaim.deployTransaction.wait();
-    console.log("MultiClaim:", multiClaim.address);
-
-    const EmergencyWithdrawal = await ethers.getContractFactory("EmergencyWithdrawal");
-    const emergency = await EmergencyWithdrawal.deploy();
-    await emergency.deployed();
-    const emergencyReceipt = await emergency.deployTransaction.wait();
-    console.log("EmergencyWithdrawal:", emergency.address);
-
-    // Summary
-    console.log("\n========== DEPLOYMENT SUMMARY ==========");
-    console.log("Network: VinuChain (chainId: 207)");
-    console.log("Controller:", controller.address);
-    console.log("BasePool:", pool.address);
-    console.log("MultiClaim:", multiClaim.address);
-    console.log("EmergencyWithdrawal:", emergency.address);
-    console.log("=========================================");
-
-    // Save structured deployment records. The BasePool record points to the
-    // Controller.createPool transaction that emitted PoolCreated.
-    const fs = require("fs");
-    const recordFor = (contract, receipt) => ({
-        address: contract.address,
-        txHash: receipt.transactionHash,
-        blockNumber: receipt.blockNumber,
-        verification: false
-    });
-    const controllerReceipt = await controller.deployTransaction.wait();
-    const addresses = {
-        network: "vinuchain",
-        chainId: 207,
-        deployer: deployer.address,
-        timestamp: new Date().toISOString(),
-        contracts: {
-            Controller: recordFor(controller, controllerReceipt),
-            BasePool: recordFor(pool, poolReceipt),
-            MultiClaim: recordFor(multiClaim, multiClaimReceipt),
-            EmergencyWithdrawal: recordFor(emergency, emergencyReceipt)
-        },
-        params: {
-            basePoolCreationCodeHash: await controller.basePoolCreationCodeHash()
-        }
-    };
-    fs.writeFileSync(
-        "deployments/vinuchain.json",
-        JSON.stringify(addresses, null, 2)
-    );
-    console.log("\nAddresses saved to deployments/vinuchain.json");
-}
-
-main()
-    .then(() => process.exit(0))
-    .catch((error) => {
-        console.error(error);
-        process.exit(1);
-    });
-```
-
-### Run Deployment
-
-```bash
-npx hardhat run scripts/deploy.prod.ts --network vinuchain
-```
-
 ## Contract Verification
-
-### Verification
 
 Verification is a release-recording step, not proof that the current checkout
 matches an existing mainnet address. For the immutable `legacy-mainnet-v1`
-generation, use [`legacy-vinuchain.md`](legacy-vinuchain.md). The exact
-source-blob provenance located for that generation is Vita-Inu commit
-`142a918c0be2f4107d28e24da37ed019ad3558ed` (short commit `142a918`); the
-commit identifies the source snapshot only and does not prove the deployment
-compiler input or settings. An independent reconstruction of metadata-stripped
-runtime bytecode used Solidity `0.8.21`, OpenZeppelin `4.8.2`, optimizer runs
-`200`, Yul enabled, and the deployment-era bytecode target. These are
-reconstructed bytecode-matching settings, not evidence that the commit was
-compiled that way. The original artifact, exact standard-JSON compiler input,
-and metadata remain unavailable, so deployed legacy pool source is unverified.
-Only the original operator, with that original compiler input and constructor
-arguments, can submit a valid explorer verification request. Do not submit the
-current checkout’s artifacts or copied illustrative values for those addresses.
+generation, use [`legacy-vinuchain.md`](legacy-vinuchain.md). Its original
+artifact, compiler input and metadata are unavailable, so the deployed legacy
+pool source is unverified. Only the original operator can submit a valid
+verification request. Do not submit the current checkout's artifacts or copied
+example values for those addresses.
+
 ### Current deployment verification
+
 VinuExplorer exposes the Blockscout-compatible Etherscan API used by this
 repository's `@nomicfoundation/hardhat-verify` configuration:
 
@@ -321,48 +165,12 @@ If automatic verification fails:
 
 ## Gas Costs on VinuChain
 
-VinuChain has low gas costs:
-
 | Operation | Estimated Gas | Cost (at 1 gwei) |
 |-----------|---------------|------------------|
 | Controller Deploy (measured) | ~4.06M | ~0.00406 VC |
 | `Controller.createPool` (BasePool, measured) | ~5.00M | ~0.00500 VC |
-| Add Liquidity | ~200k | ~0.0002 VC |
-| Borrow | ~250k | ~0.00025 VC |
-| Repay | ~150k | ~0.00015 VC |
-| Claim | ~100k + 50k/loan | Variable |
 
-## Recommended Pool Parameters
-
-### Conservative Pool (USDT/WVC)
-
-```javascript
-{
-    loanTenor: 2592000,        // 30 days
-    maxLoanPerColl: 0.3,       // 30% LTV
-    r1: 0.12,                  // 12% rate at low available liquidity (must exceed r2)
-    r2: 0.02,                  // 2% minimum rate
-    liquidityBnd1: 50000,      // 50k USDT
-    liquidityBnd2: 200000,     // 200k USDT
-    minLoan: 100,              // 100 USDT
-    creatorFee: 0.005          // 0.5%
-}
-```
-
-### Aggressive Pool (USDT/WVC)
-
-```javascript
-{
-    loanTenor: 604800,         // 7 days
-    maxLoanPerColl: 0.6,       // 60% LTV
-    r1: 0.25,                  // 25% rate at low available liquidity (must exceed r2)
-    r2: 0.05,                  // 5% minimum rate
-    liquidityBnd1: 10000,      // 10k USDT
-    liquidityBnd2: 50000,      // 50k USDT
-    minLoan: 50,               // 50 USDT
-    creatorFee: 0.01           // 1%
-}
-```
+## Rate Domain
 
 For every pool, the production pre-flight and `BasePool` constructor enforce
 the same cast-safe rate domain: with `U = 2^128 - 1`, the reciprocal peak
@@ -405,7 +213,7 @@ mainnet.
    6-decimal loan token) mis-collateralizes the pool — `BasePool.loanTerms`
    computes `loan ≈ pledge * maxLoanPerColl / 10**collTokenDecimals`, and
    `_maxLoanPerColl` is "denominated in loanCcy decimals"
-   (`contracts/BasePool.sol:99`). The `.env.example` carries a worked USDT(6)
+   (the `_maxLoanPerColl` note in `contracts/BasePool.sol`). The `.env.example` carries a worked USDT(6)
    example for all five.
 3. **Funded deployer**: the deployer must hold at least `0.1 VC` (checked by the
    script before any transaction).
@@ -449,32 +257,12 @@ those are the manual steps below.
 5. **Governance bootstrap**: stake VINU in the Controller, create the whitelist
    proposal for the pool, vote, and have the veto holder approve it.
 6. **Smoke test with small amounts**: `addLiquidity` -> `borrow` -> `repay` ->
-   `claim`, then confirm balances and pool state.
-
-## Post-Deployment Checklist
-
-### Immediate Actions
-
-- [ ] Verify all contracts on explorer
-- [ ] Transfer veto holder to multisig
-- [ ] Test addLiquidity with small amount
-- [ ] Test borrow with small amount
-- [ ] Verify interest rate calculation
-- [ ] Test repay and claim
-
-### Governance Setup
-
-- [ ] Stake VINU tokens in Controller
-- [ ] Create whitelist proposal for pool
-- [ ] Vote on whitelist proposal
-- [ ] Verify LP rewards after whitelist
-
-### Frontend Integration
-
-- [ ] Update contract addresses in frontend config
-- [ ] Test all UI flows on mainnet
-- [ ] Verify transaction signing
-- [ ] Test wallet connections
+   `claim`, then confirm the interest rate, balances and pool state. The first
+   deposit must be larger than `minLiquidity`, and that reserve stays in the pool.
+7. **Confirm governance**: fund rewards with `Controller.depositRewardSupply`,
+   then check that LP rewards accrue and that the Controller can pause and unpause
+   the pool.
+8. **Seed initial liquidity** and check the frontend flows on mainnet.
 
 ## Monitoring
 
@@ -493,12 +281,12 @@ Set up event listeners:
 
 ```javascript
 // Monitor new loans
-pool.on("Borrow", (borrower, loanIdx, collateral, loanAmount, ...) => {
+pool.on("Borrow", (borrower, loanIdx, collateral, loanAmount) => {
     console.log(`New loan: ${loanIdx} for ${loanAmount}`);
 });
 
 // Monitor liquidity changes
-pool.on("AddLiquidity", (lp, amount, shares, ...) => {
+pool.on("AddLiquidity", (lp, amount, shares) => {
     console.log(`LP ${lp} added ${amount}`);
 });
 ```
@@ -518,14 +306,6 @@ await controller.createProposal(
 // Vote with majority
 await controller.vote(proposalIdx);
 ```
-
-### Emergency Contact
-
-In case of critical issues:
-1. Immediately pause affected pools
-2. Document the issue
-3. Communicate with users via official channels
-4. Engage security researchers if needed
 
 ## Related
 

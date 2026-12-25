@@ -56,7 +56,7 @@ VinuFinance is designed with security as a primary concern:
 #### Governance Safeguards
 
 1. **Veto Power**
-   - Whitelist/dewhitelist requires veto approval
+   - Whitelisting requires veto approval
    - Prevents malicious reward distributions
 
 2. **Snapshot System**
@@ -86,8 +86,8 @@ Large deposits/withdrawals can affect interest rates.
 
 **Mitigation:**
 - Three-region rate model smooths changes
-- Large operations have limited rate impact
-- Rates are bounded (r1 to r2)
+- Borrowers can cap what they repay with `_maxRepayLimit`
+- The rate never falls below `r2`; below `liquidityBnd1` it rises above `r1`
 
 #### Liquidity Risk
 
@@ -122,8 +122,7 @@ VinuFinance does not use price oracles, eliminating oracle manipulation risks bu
 External calls in repay and claim functions.
 
 **Mitigation:**
-- Checks-effects-interactions pattern
-- State updates before external calls
+- Every function that moves tokens is `nonReentrant`
 - Tested against reentrancy attacks
 
 ## Security Best Practices
@@ -173,9 +172,9 @@ If a vulnerability is discovered:
 
 1. **Create PAUSE proposal** via Controller
 2. **Vote with majority** to reach threshold
-3. **Pool borrowing is disabled** immediately on execution
+3. **Borrowing, deposits and claim reinvestment stop** immediately on execution
 4. **Existing loans** can still be repaid
-5. **LPs can claim** and remove liquidity
+5. **LPs can remove liquidity** and claim without reinvesting
 
 ```javascript
 // Emergency pause
@@ -189,11 +188,9 @@ await controller.vote(proposalIdx);
 
 ### Emergency Withdrawal
 
-The EmergencyWithdrawal contract provides last-resort fund recovery:
-
-1. **Only for extreme emergencies** - Pool contract catastrophically broken
-2. **Requires escrow setup** - Manual process
-3. **Full audit trail** - All actions logged
+EmergencyWithdrawal lets an escrow the user approved in advance remove their
+liquidity and send it to the user's own wallet. It can't help if the pool's
+`removeLiquidity` fails or the wallet is lost.
 
 See [EmergencyWithdrawal Reference](../reference/contracts/emergency-withdrawal.md).
 
@@ -218,7 +215,9 @@ See [EmergencyWithdrawal Reference](../reference/contracts/emergency-withdrawal.
 
 ### Known Issues
 
-All known issues from audits have been addressed. See audit reports for details.
+[SECURITY_FINDINGS.md](../../SECURITY_FINDINGS.md) records the reward-tracker
+underflow, fixed in this source. The immutable legacy mainnet pools predate that
+fix; see [Legacy VinuChain deployment](../deployment/legacy-vinuchain.md).
 
 ## Bug Bounty
 

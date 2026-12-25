@@ -1,6 +1,6 @@
 # Introduction
 
-VinuFinance is a decentralized lending protocol on VinuChain that enables **Zero Liquidation Loans** - a revolutionary approach to DeFi lending where borrowers are never liquidated.
+VinuFinance is a decentralized lending protocol on VinuChain that enables **Zero Liquidation Loans**: borrowers are never liquidated.
 
 ## What is VinuFinance?
 
@@ -70,6 +70,17 @@ VinuFinance is deployed on **VinuChain** (Chain ID: 207) and uses:
 * **WVC** (Wrapped VinuChain) as the native wrapped token
 * **USDT** as the primary stablecoin for loan pools
 * **VINU** governance token for voting and rewards
+
+### Current source and live pools
+
+These pages describe the contracts in this repository. The pools live on mainnet
+run an [older version](deployment/legacy-vinuchain.md). On those:
+
+* Pausing a pool stops only borrowing. Deposits and claim reinvestment still work.
+* A pool works without being whitelisted.
+* An emergency withdrawal approval stays active until the user removes it.
+* The vote token is WVC, not VINU, and the pools pay no LP rewards.
+* The pools lend WVC or VINU. USDT is only used as collateral.
 
 ## Based On
 

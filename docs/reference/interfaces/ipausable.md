@@ -16,19 +16,9 @@ The IPausable interface defines the pause/unpause functionality that allows the 
 function pause() external;
 ```
 
-Pauses selected pool operations during an emergency. In `BasePool`, adding
-liquidity, borrowing, and claim reinvestment are paused; exits and repayment
-remain available.
+Pauses selected pool operations during an emergency. See [When Paused](#when-paused).
 
 **Access:** Only callable by the Controller contract.
-
-**Effects:**
-- Sets paused state to true
-- `addLiquidity()` and `borrow()` revert while paused
-- `claim(..., true, ...)` (reinvestment) reverts while paused
-- `removeLiquidity()`, `repay()`, claim-only calls (`claim(..., false, ...)`),
-  `forceRewardUpdate()`, and approved `EmergencyWithdrawal.collectEmergency()`
-  remain operational
 
 ### unpause
 
@@ -39,31 +29,6 @@ function unpause() external;
 Unpauses the contract, resuming normal operations.
 
 **Access:** Only callable by the Controller contract.
-
-## Usage in BasePool
-
-```solidity
-contract BasePool is IBasePool, Pausable, IPausable {
-
-    function addLiquidity(...) external payable whenNotPaused { ... }
-
-    function borrow(...) external payable whenNotPaused { ... }
-
-    function claim(..., bool _isReinvested, ...) external {
-        if (_isReinvested) require(!paused(), "Pausable: paused");
-    }
-
-    function pause() external override {
-        require(msg.sender == address(poolController), "Not the controller.");
-        _pause();
-    }
-
-    function unpause() external override {
-        require(msg.sender == address(poolController), "Not the controller.");
-        _unpause();
-    }
-}
-```
 
 ## When Paused
 
