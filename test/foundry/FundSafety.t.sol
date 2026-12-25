@@ -5,33 +5,16 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {Controller} from "../../contracts/Controller.sol";
 import {MockFakeController} from "../../contracts/MockFakeController.sol";
-import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-contract SafetyToken is ERC20 {
-    constructor(string memory name_, string memory symbol_) ERC20(name_, symbol_) {}
-
-    function mintTo(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
-
-contract ZeroDecimalSafetyToken is SafetyToken {
-    constructor(string memory name_, string memory symbol_) SafetyToken(name_, symbol_) {}
-
-    function decimals() public pure override returns (uint8) {
-        return 0;
-    }
-}
-
-contract MetadataSafetyToken is SafetyToken {
+contract MetadataSafetyToken is TestToken {
     uint8 private immutable tokenDecimals;
 
-    constructor(uint8 decimals_) SafetyToken("Metadata", "META") {
+    constructor(uint8 decimals_) TestToken("Metadata", "META") {
         tokenDecimals = decimals_;
     }
 
@@ -40,10 +23,10 @@ contract MetadataSafetyToken is SafetyToken {
     }
 }
 
-contract ToggleFeeSafetyToken is SafetyToken {
+contract ToggleFeeSafetyToken is TestToken {
     bool public feeEnabled;
 
-    constructor(string memory name_, string memory symbol_) SafetyToken(name_, symbol_) {}
+    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
 
     function setFeeEnabled(bool enabled) external {
         feeEnabled = enabled;
@@ -60,10 +43,10 @@ contract ToggleFeeSafetyToken is SafetyToken {
     }
 }
 
-contract RecipientFeeSafetyToken is SafetyToken {
+contract RecipientFeeSafetyToken is TestToken {
     bool public feeEnabled;
 
-    constructor(string memory name_, string memory symbol_) SafetyToken(name_, symbol_) {}
+    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
 
     function setFeeEnabled(bool enabled) external {
         feeEnabled = enabled;
@@ -78,16 +61,16 @@ contract RecipientFeeSafetyToken is SafetyToken {
     }
 }
 
-contract ShortSafetyToken is SafetyToken {
-    constructor(string memory name_, string memory symbol_) SafetyToken(name_, symbol_) {}
+contract ShortSafetyToken is TestToken {
+    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
 
     function _transfer(address from, address to, uint256 amount) internal override {
         super._transfer(from, to, amount / 2);
     }
 }
 
-contract ShortZeroSafetyToken is ZeroDecimalSafetyToken {
-    constructor(string memory name_, string memory symbol_) ZeroDecimalSafetyToken(name_, symbol_) {}
+contract ShortZeroSafetyToken is ZeroDecimalTestToken {
+    constructor(string memory name_, string memory symbol_) ZeroDecimalTestToken(name_, symbol_) {}
 
     function _transfer(address from, address to, uint256 amount) internal override {
         super._transfer(from, to, amount / 2);
@@ -102,10 +85,10 @@ contract ToggleFeeZeroSafetyToken is ToggleFeeSafetyToken {
     }
 }
 
-contract RebaseSafetyToken is SafetyToken {
+contract RebaseSafetyToken is TestToken {
     bool public rebaseEnabled;
 
-    constructor(string memory name_, string memory symbol_) SafetyToken(name_, symbol_) {}
+    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
 
     function setRebaseEnabled(bool enabled) external {
         rebaseEnabled = enabled;
@@ -117,13 +100,13 @@ contract RebaseSafetyToken is SafetyToken {
     }
 }
 
-contract CallbackSafetyToken is SafetyToken {
+contract CallbackSafetyToken is TestToken {
     address public callbackTarget;
     bytes public callbackData;
     bool public callbackEnabled;
     bool private entered;
 
-    constructor(string memory name_, string memory symbol_) SafetyToken(name_, symbol_) {}
+    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
 
     function configureCallback(address target, bytes calldata data) external {
         callbackTarget = target;
@@ -176,19 +159,7 @@ contract FundSafetyTest is Test {
         internal
         returns (BasePool pool)
     {
-        pool = new BasePool(
-            _tokens(loan, collateral),
-            collDecimals,
-            LOAN_TENOR,
-            MAX_LOAN_PER_COLL,
-            _rates(),
-            _bounds(),
-            MIN_LOAN,
-            CREATOR_FEE,
-            MIN_LIQUIDITY,
-            controller,
-            REWARD_COEFFICIENT
-        );
+        pool = _poolWith(loan, collateral, controller, collDecimals, LOAN_TENOR, MIN_LOAN);
     }
 
     function _poolWith(
@@ -232,15 +203,15 @@ contract FundSafetyTest is Test {
         bounds[1] = BND2;
     }
 
-    function _approveAndFund(SafetyToken token, address account, uint256 amount, address spender) internal {
+    function _approveAndFund(TestToken token, address account, uint256 amount, address spender) internal {
         token.mintTo(account, amount);
         vm.prank(account);
         token.approve(spender, type(uint256).max);
     }
 
     function test_initialLiquidityStrictReserve_fullExitAndReinit() public {
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
         _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
@@ -275,7 +246,7 @@ contract FundSafetyTest is Test {
         MockRewardController controller = new MockRewardController();
 
         ShortSafetyToken shortLoan = new ShortSafetyToken("Short", "SHORT");
-        ZeroDecimalSafetyToken coll = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        ZeroDecimalTestToken coll = new ZeroDecimalTestToken("Collateral", "COLL");
         BasePool shortPool = _pool(IERC20(address(shortLoan)), IERC20(address(coll)), IController(address(controller)), 0);
         _approveAndFund(shortLoan, LP, MIN_LIQUIDITY * 2, address(shortPool));
         vm.prank(LP);
@@ -306,7 +277,7 @@ contract FundSafetyTest is Test {
     function test_exactOutboundDelta_rejectsFeeAndRebaseOnExit() public {
         MockRewardController controller = new MockRewardController();
         ToggleFeeSafetyToken feeLoan = new ToggleFeeSafetyToken("Fee", "FEE");
-        ZeroDecimalSafetyToken coll = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        ZeroDecimalTestToken coll = new ZeroDecimalTestToken("Collateral", "COLL");
         BasePool pool = _pool(IERC20(address(feeLoan)), IERC20(address(coll)), IController(address(controller)), 0);
         _approveAndFund(feeLoan, LP, MIN_LIQUIDITY * 4, address(pool));
         vm.prank(LP);
@@ -351,7 +322,7 @@ contract FundSafetyTest is Test {
     function test_exactBorrowAndRepayDeltas_rejectUnsupportedTransfers() public {
         MockRewardController controller = new MockRewardController();
         ToggleFeeSafetyToken loan = new ToggleFeeSafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
         _approveAndFund(loan, LP, MIN_LIQUIDITY * 5, address(pool));
         vm.prank(LP);
@@ -378,7 +349,7 @@ contract FundSafetyTest is Test {
         pool.repay(loanIdx, BORROWER);
 
         ToggleFeeZeroSafetyToken feeCollateral = new ToggleFeeZeroSafetyToken("Fee collateral", "FCOLL");
-        SafetyToken plainLoan = new SafetyToken("Plain loan", "PLOAN");
+        TestToken plainLoan = new TestToken("Plain loan", "PLOAN");
         BasePool repayPool = _pool(IERC20(address(plainLoan)), IERC20(address(feeCollateral)), IController(address(controller)), 0);
         _approveAndFund(plainLoan, LP, MIN_LIQUIDITY * 3, address(repayPool));
         vm.prank(LP);
@@ -398,7 +369,7 @@ contract FundSafetyTest is Test {
         repayPool.repay(loanIdx, BORROWER);
 
         ShortZeroSafetyToken shortCollateral = new ShortZeroSafetyToken("Short collateral", "SCOLL");
-        SafetyToken shortLoan = new SafetyToken("Short loan", "SLOAN");
+        TestToken shortLoan = new TestToken("Short loan", "SLOAN");
         BasePool borrowPool = _pool(IERC20(address(shortLoan)), IERC20(address(shortCollateral)), IController(address(controller)), 0);
         _approveAndFund(shortLoan, LP, MIN_LIQUIDITY * 3, address(borrowPool));
         vm.prank(LP);
@@ -411,8 +382,8 @@ contract FundSafetyTest is Test {
     }
 
     function test_optionalRevenueFailure_clearsControllerAllowance() public {
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockFakeController controller = new MockFakeController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
         _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
@@ -455,8 +426,8 @@ contract FundSafetyTest is Test {
     }
 
     function test_msgValueRejectedAndGovernanceThresholdIncludesEquality() public {
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController rewardController = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(rewardController)), 0);
         _approveAndFund(loan, LP, MIN_LIQUIDITY * 2, address(pool));
@@ -465,7 +436,7 @@ contract FundSafetyTest is Test {
         vm.expectRevert(bytes("Native value unsupported."));
         pool.addLiquidity{value: 1}(LP, MIN_LIQUIDITY + 1, block.timestamp, 0);
 
-        SafetyToken voteToken = new SafetyToken("Vote", "VOTE");
+        TestToken voteToken = new TestToken("Vote", "VOTE");
         Controller controller = new Controller(
             IERC20(address(voteToken)), 5000, 5000, 5000, 5000, 100, 0, address(this)
         );
@@ -484,7 +455,7 @@ contract FundSafetyTest is Test {
     }
 
     function test_governanceThresholdCeilDoesNotAuthorizeOneOfThree() public {
-        SafetyToken voteToken = new SafetyToken("Vote", "VOTE");
+        TestToken voteToken = new TestToken("Vote", "VOTE");
         Controller controller = new Controller(
             IERC20(address(voteToken)),
             5000,
@@ -518,9 +489,9 @@ contract FundSafetyTest is Test {
     }
 
     function test_constructorRejectsBadCodeMetadataMinLoanAndTenor() public {
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
+        TestToken loan = new TestToken("Loan", "LOAN");
 
         vm.expectRevert(bytes("Loan token must be a contract."));
         _pool(IERC20(address(0x1234)), IERC20(address(collateral)), IController(address(controller)), 0);
@@ -596,8 +567,8 @@ contract FundSafetyTest is Test {
     }
 
     function test_borrowRejectsOnBehalfOfWithoutChangingPoolState() public {
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
         _approveAndFund(loan, LP, MIN_LIQUIDITY * 2 + 1, address(pool));
@@ -615,8 +586,8 @@ contract FundSafetyTest is Test {
     }
 
     function test_loanIndexCeilingRejectsNewBorrowBeforeRecordingState() public {
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
         _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
@@ -633,8 +604,8 @@ contract FundSafetyTest is Test {
     }
 
     function test_constructorRejectsTenorPastDeploymentExpiryCeiling() public {
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
 
         vm.warp(2_000_000_000);
@@ -662,8 +633,8 @@ contract FundSafetyTest is Test {
     }
 
     function test_extremeRateTermsFailBoundedlyWithoutArithmeticPanic() public {
-        SafetyToken loan = new SafetyToken("Loan", "LOAN");
-        ZeroDecimalSafetyToken collateral = new ZeroDecimalSafetyToken("Collateral", "COLL");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         MockRewardController controller = new MockRewardController();
         BasePool pool = _pool(IERC20(address(loan)), IERC20(address(collateral)), IController(address(controller)), 0);
         _approveAndFund(loan, LP, MIN_LIQUIDITY * 3, address(pool));
@@ -689,7 +660,7 @@ contract FundSafetyTest is Test {
             IERC20(address(0x1234)), 5000, 5000, 5000, 5000, 100, 0, address(this)
         );
 
-        SafetyToken voteToken = new SafetyToken("Vote", "VOTE");
+        TestToken voteToken = new TestToken("Vote", "VOTE");
         MetadataSafetyToken voteToken6 = new MetadataSafetyToken(6);
         vm.expectRevert(bytes("Vote token must use 18 decimals."));
         new Controller(

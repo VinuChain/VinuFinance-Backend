@@ -43,8 +43,10 @@ jobs:
           node scripts/reconcile-legacy.mjs --json --rpc-url "$LEGACY_RPC_URL" > "$RUNNER_TEMP/legacy-reconciliation.json" 2> "$RUNNER_TEMP/legacy-reconciliation.stderr"
           exit_code=$?
           set -e
+          cat "$RUNNER_TEMP/legacy-reconciliation.stderr"
 
-          REPORT_PATH="$RUNNER_TEMP/legacy-reconciliation.json" SUMMARY_PATH="$GITHUB_STEP_SUMMARY" node --input-type=module - <<'NODE'
+          readable=true
+          REPORT_PATH="$RUNNER_TEMP/legacy-reconciliation.json" SUMMARY_PATH="$GITHUB_STEP_SUMMARY" node --input-type=module - <<'NODE' || readable=false
           import { appendFileSync, readFileSync } from "node:fs";
 
           const reportPath = process.env.REPORT_PATH;
@@ -76,9 +78,13 @@ jobs:
             `| Warnings | ${value(warnings)} |`,
             "",
           ].join("\n"));
+          if (!report?.summary) process.exitCode = 1;
           NODE
 
-          if [ "$exit_code" -eq 0 ] || [ "$exit_code" -eq 2 ]; then
+          if [ "$readable" != true ] && { [ "$exit_code" -eq 0 ] || [ "$exit_code" -eq 2 ]; }; then
+            echo "::error::Legacy reconciliation ended with exit $exit_code but wrote no readable report."
+            exit 1
+          elif [ "$exit_code" -eq 0 ] || [ "$exit_code" -eq 2 ]; then
             echo "Legacy reconciliation completed with exit $exit_code."
           else
             echo "::error::Legacy reconciliation failed with exit $exit_code; inspect the JSON and stderr artifacts."

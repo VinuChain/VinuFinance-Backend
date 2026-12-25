@@ -10,14 +10,13 @@ import {IController} from "../../../contracts/interfaces/IController.sol";
  * @notice Minimal IController stub for the Foundry reward-invariant harness.
  *
  * It mirrors the *reward-relevant* arithmetic of the production Controller
- * (`Controller.sol:576-596`): a saturating distribution from a finite
+ * (`requestTokenDistribution`): a saturating distribution from a finite
  * `rewardSupply` into per-account `rewardBalance`, using
  * `amount = liquidity * duration * coefficient / REWARD_BASE`.
  *
  * It deliberately reports every pool as whitelisted rather than modelling
  * governance, so the harness can exercise the BasePool reward bookkeeping in
- * isolation. `requestTokenDistribution`
- * succeeds (does not revert) so the pool's try/catch swallow path is NOT what
+ * isolation. `requestTokenDistribution` succeeds (does not revert) so the pool's try/catch swallow path is NOT what
  * keeps the test green — any reward-arithmetic underflow surfaces in BasePool itself.
  */
 contract MockRewardController is IController {
@@ -28,8 +27,6 @@ contract MockRewardController is IController {
 
     // Cumulative amount actually credited (for conservation checks).
     uint256 public totalDistributed;
-    // Number of distribution requests serviced.
-    uint256 public distributionCalls;
     // Largest single `_liquidity` argument BasePool ever passed in. Used to catch
     // an over-crediting bug where BasePool feeds a liquidity value larger than any
     // LP could legitimately have (non-tautological reward sanity check).
@@ -57,7 +54,6 @@ contract MockRewardController is IController {
         uint32 _duration,
         uint96 _rewardCoefficient
     ) external override returns (uint256 amount) {
-        distributionCalls++;
         if (uint256(_liquidity) > maxLiquidityRequested) {
             maxLiquidityRequested = uint256(_liquidity);
         }

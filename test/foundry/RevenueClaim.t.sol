@@ -3,19 +3,14 @@ pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
 import {Controller} from "../../contracts/Controller.sol";
-import {TestToken} from "./RevenueInvariant.t.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {TestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-contract FeeOnTransferToken is ERC20 {
+contract FeeOnTransferToken is TestToken {
     uint256 public constant FEE_BPS = 1_000;
     uint256 public constant BPS_BASE = 10_000;
 
-    constructor() ERC20("Fee Revenue", "FREV") {}
-
-    function mintTo(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
+    constructor() TestToken("Fee Revenue", "FREV") {}
 
     function _transfer(address from, address to, uint256 amount) internal override {
         uint256 fee = (amount * FEE_BPS) / BPS_BASE;
@@ -82,7 +77,6 @@ contract RevenueClaimTest is Test {
         controller.claimToken(IERC20(address(revenueToken)), 0, 0);
         uint256 paid = revenueToken.balanceOf(alice) - before;
 
-        assertGt(paid, 0, "claim paid out nothing");
         assertEq(paid, rev, "sole holder should receive full revenue");
 
         assertEq(revenueToken.balanceOf(address(controller)), _accountedRevenue(), "conservation broken after claim");

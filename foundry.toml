@@ -13,7 +13,12 @@ optimizer = true
 optimizer_runs = 200
 optimizer_details = { yul = true }
 bytecode_hash = "none"
-# Only compile/test the Foundry harness; ignore the Hardhat TS tests.
+# Map the imports used by the production contracts to node_modules (OZ is installed there).
+remappings = [
+    "@openzeppelin/=node_modules/@openzeppelin/",
+    "forge-std/=lib/forge-std/src/",
+]
+
 [profile.default.fuzz]
 runs = 256
 [profile.default.invariant]
@@ -23,9 +28,3 @@ fail_on_revert = false
 
 [fmt]
 line_length = 120
-
-# Map the imports used by the production contracts to node_modules (OZ is installed there).
-remappings = [
-    "@openzeppelin/=node_modules/@openzeppelin/",
-    "forge-std/=lib/forge-std/src/",
-]
