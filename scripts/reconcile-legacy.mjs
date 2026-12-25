@@ -269,7 +269,7 @@ class ExplorerClient {
     return this.request(`/blocks/${number}`, {}, { retryNotFound: true, budget });
   }
 
-  addressTransactions(address, pageParams = undefined, budget = undefined) {
+  addressTransactions(address, pageParams, budget) {
     return this.request(`/addresses/${address}/transactions`, pageParams, { budget });
   }
 }
@@ -669,9 +669,9 @@ function decodeNewSubPoolEvents(scan, manifest, findings) {
     const event = {
       pool: address,
       block: Number(BigInt(log.blockNumber)),
-      transactionHash: String(log.transactionHash).toLowerCase(),
-      loanToken: String(args.loanCcyToken).toLowerCase(),
-      collateralToken: String(args.collCcyToken).toLowerCase(),
+      transactionHash: log.transactionHash.toLowerCase(),
+      loanToken: args.loanCcyToken.toLowerCase(),
+      collateralToken: args.collCcyToken.toLowerCase(),
       loanTenor: String(args.loanTenor),
       maxLoanPerColl: String(args.maxLoanPerColl),
       r1: String(args.r1),
@@ -680,7 +680,7 @@ function decodeNewSubPoolEvents(scan, manifest, findings) {
       liquidityBnd2: String(args.liquidityBnd2),
       minLoan: String(args.minLoan),
       creatorFee: String(args.creatorFee),
-      poolController: String(args.poolController).toLowerCase(),
+      poolController: args.poolController.toLowerCase(),
       rewardCoefficient: String(args.rewardCoefficient),
     };
     if (!sameAddress(event.poolController, controllerAddress)) continue;
@@ -716,33 +716,33 @@ function decodeControllerEvents(scan, manifest) {
     const parsed = ANALYTICS_CONTROLLER_INTERFACE.parseLog(log);
     const base = {
       block: Number(BigInt(log.blockNumber)),
-      transactionHash: String(log.transactionHash).toLowerCase(),
+      transactionHash: log.transactionHash.toLowerCase(),
     };
     if (parsed.name === "TokenSnapshotPerformed") {
       snapshots.push({
         ...base,
-        token: String(parsed.args.tokenId).toLowerCase(),
+        token: parsed.args.tokenId.toLowerCase(),
         snapshotIndex: String(parsed.args.tokenSnapshotIdx),
         collectedRevenue: String(parsed.args.collectedRevenue),
       });
     } else if (parsed.name === "TokenClaimed") {
       claims.push({
         ...base,
-        token: String(parsed.args.tokenId).toLowerCase(),
-        account: String(parsed.args.account).toLowerCase(),
+        token: parsed.args.tokenId.toLowerCase(),
+        account: parsed.args.account.toLowerCase(),
         amount: String(parsed.args.amount),
         totalClaimedRevenue: String(parsed.args.totalClaimedRevenue),
       });
     } else if (parsed.name === "Reward") {
       rewards.push({
         ...base,
-        account: String(parsed.args.account).toLowerCase(),
+        account: parsed.args.account.toLowerCase(),
         amount: String(parsed.args.amount),
       });
     } else if (parsed.name === "DepositedVoteToken") {
       depositedVoteTokens.push({
         ...base,
-        account: String(parsed.args.account).toLowerCase(),
+        account: parsed.args.account.toLowerCase(),
         amount: String(parsed.args.amount),
         newBalance: String(parsed.args.newBalance),
         newTotalSupply: String(parsed.args.newTotalSupply),
@@ -750,7 +750,7 @@ function decodeControllerEvents(scan, manifest) {
     } else if (parsed.name === "WithdrawnVoteToken") {
       withdrawnVoteTokens.push({
         ...base,
-        account: String(parsed.args.account).toLowerCase(),
+        account: parsed.args.account.toLowerCase(),
         amount: String(parsed.args.amount),
       });
     }
@@ -771,7 +771,7 @@ function decodeLoanEvents(scan, manifest) {
     const pool = manifest.pools.find((item) => sameAddress(item.address, log.address));
     if (!pool) return [];
     const { args } = ANALYTICS_POOL_INTERFACE.parseLog(log);
-    return [{ pool, log, transactionHash: log.transactionHash.toLowerCase(), block: Number(BigInt(log.blockNumber)), borrower: String(args.borrower).toLowerCase(), loanIdx: String(args.loanIdx), collateral: args.collateral === undefined ? undefined : BigInt(args.collateral.toString()) }];
+    return [{ pool, log, transactionHash: log.transactionHash.toLowerCase(), block: Number(BigInt(log.blockNumber)), borrower: args.borrower.toLowerCase(), loanIdx: String(args.loanIdx), collateral: args.collateral === undefined ? undefined : BigInt(args.collateral.toString()) }];
   });
   return { borrows: decode(BORROW_TOPIC), repays: decode(REPAY_TOPIC) };
 }
@@ -789,7 +789,7 @@ function decodeLpOwners(logs, manifest, findings) {
   const owners = new Map(manifest.pools.map((pool) => [pool.address.toLowerCase(), new Set()]));
   let records = 0;
   for (const log of logs) {
-    const poolAddress = String(log.address).toLowerCase();
+    const poolAddress = log.address.toLowerCase();
     const pool = expectedPools.get(poolAddress);
     if (!pool) {
       addFinding(findings, "error", "UNEXPECTED_LP_EVENT_POOL", `lpEvents.${poolAddress}`, "manifest pool", poolAddress);
@@ -797,7 +797,7 @@ function decodeLpOwners(logs, manifest, findings) {
     }
     try {
       const parsed = LP_INTERFACE.parseLog({ topics: log.topics, data: log.data });
-      const owner = String(parsed.args.lp).toLowerCase();
+      const owner = parsed.args.lp.toLowerCase();
       owners.get(poolAddress).add(owner);
       records += 1;
     } catch (error) {
@@ -1481,7 +1481,6 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
   const portfolioByToken = new Map();
   for (const poolPosition of lpPositions.pools) {
     const pool = manifest.pools.find((item) => item.id === poolPosition.id);
-    if (!pool) throw new Error(`LP position references unknown pool ${poolPosition.id}`);
     const token = manifest.tokens[pool.loanToken];
     const key = pool.loanToken;
     const existing = portfolioByToken.get(key) ?? { token: key, tokenAddress: token.address, decimals: token.decimals, currentPositions: 0, currentShares: 0n, redeemableLiquidity: 0n };
@@ -1580,7 +1579,7 @@ function display(report) {
   console.log(jsonStringify(report, 2));
 }
 
-function jsonStringify(value, spacing = undefined) {
+function jsonStringify(value, spacing) {
   return JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? item.toString() : item), spacing);
 }
 
@@ -1747,7 +1746,7 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   for (const { severity, code, scope, expected, actual } of findings) {
     if (severity === "error") console.error(`reconcile-legacy: error ${oneLine(`${code} ${scope}: expected ${expected}, got ${actual}`)}`);
   }
-  return { UNHEALTHY: 1, DEGRADED: 2, HEALTHY: 0 }[status];
+  return status === "HEALTHY" ? 0 : status === "DEGRADED" ? 2 : 1;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

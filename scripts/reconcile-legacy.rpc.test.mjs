@@ -7,6 +7,7 @@ import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import timers from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import ethers from "ethers";
 import {
   BORROW_TX,
   EXPLORER_URL,
@@ -248,6 +249,53 @@ test("a complete run passes and only reads", async (t) => {
   assert.equal(report.analytics.inventory.totalTransactions, 13, "the later and the pending transaction are left out");
   assert.deepEqual([...new Set(requests.map((request) => request.method))].sort(), ["eth_blockNumber", "eth_call", "eth_chainId", "eth_getBlockByNumber", "eth_getCode", "eth_getLogs", "eth_getTransactionReceipt"]);
   assert.deepEqual(stderr, [`reconcile-legacy: RPC requests ${requests.length}, HTTP 429 answers 0, JSON-RPC rate limits 0, retries 0, total wait 0.0s; Explorer requests 12, retries 0, total wait 0.0s`]);
+});
+
+test("only a run without errors, warnings and known risks is healthy", async (t) => {
+  virtualTime(t);
+  for (const pool of manifest.pools) replace(t, pool, "declaredCollateralDecimals", manifest.tokens[pool.collateralToken].decimals);
+  const degraded = await reconcile(t);
+  assert.deepEqual([degraded.code, degraded.report.summary.status, degraded.report.findings], [2, "DEGRADED", []]);
+  replace(t, manifest, "knownRisks", []);
+  const healthy = await reconcile(t);
+  assert.deepEqual([healthy.code, healthy.report.summary.status, healthy.report.findings], [0, "HEALTHY", []]);
+});
+
+test("changed or missing code is an error for a contract, a token and a pool", async (t) => {
+  virtualTime(t);
+  for (const [scope, { address }] of [["contracts.controller", controller], ["token.WVC", manifest.tokens.wvc], [lpPool.id, lpPool]]) {
+    const errorsWith = async (code) => {
+      const run = await reconcile(t, { intercept: (_index, { method, params }) => (method === "eth_getCode" && same(params[0], address) ? ok(code) : undefined) });
+      assert.equal(run.code, 1);
+      return run.report.findings.filter(({ severity }) => severity === "error");
+    };
+    const mismatch = (field, expected, actual) => ({ severity: "error", code: "RECONCILIATION_MISMATCH", scope: `${scope}.${field}`, expected, actual });
+    const hash = (code) => mismatch("runtimeKeccak", lpPool.runtimeKeccak, ethers.utils.keccak256(code));
+    assert.deepEqual(await errorsWith("0x6002"), [hash("0x6002")]);
+    assert.deepEqual(await errorsWith("0x600160"), [mismatch("runtimeBytes", 2, 3), hash("0x600160")]);
+    assert.deepEqual(await errorsWith("0x"), [{ severity: "error", code: "MISSING_CODE", scope: `${scope}.bytecode`, expected: "deployed bytecode", actual: "0x" }, mismatch("runtimeBytes", 2, 0), hash("0x")]);
+  }
+});
+
+test("the collateral of a defaulted loan may stay or be claimed, but not grow", async (t) => {
+  virtualTime(t);
+  const time = manifest.network.observedBlockTimestamp;
+  // Returns [active, defaulted, still in the pool, claimed] collateral.
+  const settle = async (chain, code, errors) => {
+    const run = await reconcile(t, { chain: () => chain });
+    assert.equal(run.code, code);
+    assert.deepEqual(run.report.findings.filter(({ severity }) => severity === "error"), errors);
+    const { settlement, loans } = run.report.pools[0];
+    assert.equal(loans.defaultedCollateral, settlement.expiredCollateral);
+    assert.equal(loans.expiredUnrepaid, settlement.expiredCollateral === "0" ? 0 : 1);
+    return [settlement.activeCollateral, settlement.expiredCollateral, settlement.remainingDefaultCollateral, settlement.claimedDefaultCollateral].map(Number);
+  };
+  assert.deepEqual(await settle({ expiry: time }, 2, []), [700, 0, 0, 0], "a loan can still be repaid in its last second");
+  assert.deepEqual(await settle({ expiry: time - 1 }, 2, []), [0, 700, 700, 0]);
+  assert.deepEqual(await settle({ expiry: time - 1, claimedCollateral: 300n }, 2, []), [0, 700, 400, 300]);
+  assert.deepEqual(await settle({ expiry: time - 1, claimedCollateral: -1n }, 1, [
+    { severity: "error", code: "COLLATERAL_BALANCE_EXCEEDS_LOAN_STATE", scope: `${lpPool.id}.collateralBalance`, expected: "<= 700", actual: "701" },
+  ]), [0, 700, 701, -1]);
 });
 
 test("rate limits that end do not change the report, and the counts show them", async (t) => {

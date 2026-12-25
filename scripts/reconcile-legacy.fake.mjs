@@ -111,6 +111,8 @@ export function eventLog(address, iface, name, values, transactionHash, block = 
   const fragment = iface.getEvent(name);
   return log(address, block, transactionHash, iface.encodeEventLog(fragment, fragment.inputs.map((input) => values[input.name] ?? 1)));
 }
+// The event of a new pool. Any contract can emit it, and name its own controller.
+export const newSubPoolLog = (pool, poolController = controller.address) => eventLog(pool.address, NEW_SUB_POOL_INTERFACE, "NewSubPool", { ...pool.config, loanCcyToken: manifest.tokens[pool.loanToken].address, collCcyToken: manifest.tokens[pool.collateralToken].address, poolController }, pool.creationTxHash, pool.creationBlock);
 const TRANSFERS = new ethers.utils.Interface(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
 export const transferLog = (token, from, to, value, transactionHash, block) => eventLog(token, TRANSFERS, "Transfer", { from, to, value }, transactionHash, block);
 // What borrow() emits, in its order.
@@ -124,7 +126,7 @@ export const borrowLogs = (transactionHash, { loanIdx = 1, fee = FEE, sender = B
 // The logs and the accounts that one run sees. Tests replace single fields.
 const DEFAULT_CHAIN = {
   logs: [
-    ...manifest.pools.map((pool) => eventLog(pool.address, NEW_SUB_POOL_INTERFACE, "NewSubPool", { ...pool.config, loanCcyToken: manifest.tokens[pool.loanToken].address, collCcyToken: manifest.tokens[pool.collateralToken].address, poolController: controller.address }, pool.creationTxHash, pool.creationBlock)),
+    ...manifest.pools.map((pool) => newSubPoolLog(pool)),
     eventLog(lpPool.address, LP_INTERFACE, "AddLiquidity", { lp: OWNER }, HASH, lpPool.creationBlock + 1),
     ...borrowLogs(BORROW_TX),
     transferLog(wvc, OWNER, controller.address, DEPOSIT, DEPOSIT_TX),
@@ -139,6 +141,9 @@ const DEFAULT_CHAIN = {
   missing: () => false,
   loans: 1,
   repaid: false,
+  expiry: now + 1_000,
+  // Collateral of defaulted loans that LPs have already taken out of lpPool.
+  claimedCollateral: 0n,
 };
 
 function matchingLogs(logs, { address, topics, fromBlock, toBlock }) {
@@ -169,7 +174,7 @@ function call(chain, { to, data }) {
     const pool = manifest.pools.find((item) => same(item.address, argument));
     if (!pool) return words(chain.balance[token.address] ?? chain.revenue[token.address] ?? 0n);
     if (manifest.tokens[pool.loanToken] === token) return words(poolLiquidity(pool));
-    return words(pool === lpPool && !chain.repaid ? COLLATERAL * BigInt(chain.loans) : 0);
+    return words(pool === lpPool && !chain.repaid ? COLLATERAL * BigInt(chain.loans) - chain.claimedCollateral : 0);
   }
   if (same(to, controller.address)) {
     for (const [key, value] of Object.entries(controller.constructor)) if (is(`${key}()`)) return words(value);
@@ -190,7 +195,7 @@ function call(chain, { to, data }) {
   if (is("minLiquidity()")) return words(config.minLiquidity);
   if (is("collTokenDecimals()")) return words(pool.declaredCollateralDecimals);
   if (is("poolController()")) return words(controller.address);
-  if (is("loanIdxToLoanInfo(uint256)")) return words(110, COLLATERAL, 100, SHARES, now + 1_000, chain.repaid ? 1 : 0);
+  if (is("loanIdxToLoanInfo(uint256)")) return words(110, COLLATERAL, 100, SHARES, chain.expiry, chain.repaid ? 1 : 0);
   if (is("loanIdxToBorrower(uint256)")) return words(BORROWER);
   if (is("getLpInfo(address)")) {
     const values = { fromLoanIdx: 1, sharesOverTime: [SHARES] };

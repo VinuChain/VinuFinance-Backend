@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import {
   ANALYTICS_CONTROLLER_INTERFACE,
   ANALYTICS_POOL_INTERFACE,
+  ExplorerClient,
   createAnalyticsBudget,
   LP_INTERFACE,
-  NEW_SUB_POOL_INTERFACE,
   buildLiquidityAnalytics,
   decodeControllerEvents,
   decodeLpOwners,
@@ -25,6 +25,7 @@ import {
   validateExplorerAddressTransactionPage,
   validateManifest,
 } from "./reconcile-legacy.mjs";
+import { EXPLORER_URL, hex, json, newSubPoolLog } from "./reconcile-legacy.fake.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = validateManifest(loadManifest(resolve(root, "deployments/vinuchain-legacy.json")));
@@ -94,30 +95,9 @@ assert.equal(liquidityAnalytics[0].availableLiquidity, "400");
 assert.equal(liquidityAnalytics[0].committedLiquidity, "300");
 assert.equal(liquidityAnalytics[0].utilizationBps, "4285");
 
-const newSubPool = (pool, controller) => NEW_SUB_POOL_INTERFACE.encodeEventLog(NEW_SUB_POOL_INTERFACE.getEvent("NewSubPool"), [
-  manifest.tokens[pool.loanToken].address,
-  manifest.tokens[pool.collateralToken].address,
-  pool.config.loanTenor,
-  pool.config.maxLoanPerColl,
-  pool.config.r1,
-  pool.config.r2,
-  pool.config.liquidityBnd1,
-  pool.config.liquidityBnd2,
-  pool.config.minLoan,
-  pool.config.creatorFee,
-  controller,
-  pool.config.rewardCoefficient,
-]);
-const eventLogs = manifest.pools.map((pool, index) => ({
-  address: pool.address,
-  blockNumber: `0x${pool.creationBlock.toString(16)}`,
-  blockHash: `0x${"22".repeat(32)}`,
-  transactionHash: pool.creationTxHash,
-  logIndex: `0x${index.toString(16)}`,
-  ...newSubPool(pool, manifest.contracts.controller.address),
-}));
+const eventLogs = manifest.pools.map((pool, index) => ({ logIndex: hex(index), ...newSubPoolLog(pool) }));
 // Another contract's pool that names its own controller is not one of ours.
-const foreignControllerLog = { ...eventLogs[0], logIndex: "0x63", ...newSubPool(manifest.pools[0], "0x00000000000000000000000000000000000000ff") };
+const foreignControllerLog = { logIndex: "0x63", ...newSubPoolLog(manifest.pools[0], "0x00000000000000000000000000000000000000ff") };
 const inRange = ({ blockNumber }, { fromBlock, toBlock }) => BigInt(blockNumber) >= BigInt(fromBlock) && BigInt(blockNumber) <= BigInt(toBlock);
 const scanOf = (answer, requests = []) => scanContractEvents({
   async request(method, params) {
@@ -246,16 +226,17 @@ assert.throws(() => validateExplorerAddressTransactionPage({ items: [{ ...validE
 assert.throws(() => validateExplorerAddressTransactionPage({ items: [validExplorerTransaction], next_page_params: {} }), /next_page_params/);
 assert.throws(() => validateExplorerAddressTransactionPage({ items: Array.from({ length: 101 }, () => validExplorerTransaction), next_page_params: null }), /exceeds/);
 
-const pagedExplorer = () => ({
-  calls: 0,
-  async addressTransactions() {
-    this.calls += 1;
-    return this.calls === 1
-      ? { items: [validExplorerTransaction], next_page_params: { block_number: "14700000", index: "1" } }
-      : { items: [], next_page_params: null };
+const pagedExplorer = (urls = []) => new ExplorerClient(EXPLORER_URL, {
+  async fetchImpl(url) {
+    urls.push(url);
+    return json(urls.length === 1
+      ? { items: [validExplorerTransaction], next_page_params: { block_number: 14700000, index: "1" } }
+      : { items: [], next_page_params: null });
   },
 });
-const pagedReport = await readExplorerAddressTransactions(pagedExplorer(), explorerAddress);
+const pageUrls = [];
+const pagedReport = await readExplorerAddressTransactions(pagedExplorer(pageUrls), explorerAddress);
+assert.deepEqual(pageUrls, ["", "?block_number=14700000&index=1"].map((query) => `${EXPLORER_URL}/addresses/${explorerAddress}/transactions${query}`));
 assert.equal(pagedReport.pages, 2);
 assert.equal(pagedReport.transactions.length, 1);
 assert.equal(pagedReport.address, explorerAddress.toLowerCase());

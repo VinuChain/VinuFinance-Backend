@@ -131,8 +131,10 @@ jobs:
           set -e
           node scripts/audit_gate.js "$RUNNER_TEMP/yarn-audit-full.jsonl" full
 
-      # Last, so a failure here cannot skip the audits.
+      # Last, so a failure here cannot skip the audits. It also runs when an audit
+      # fails, because a new advisory says nothing about the reconciler.
       - name: Test the legacy reconciler (fake RPC, no network)
+        if: ${{ !cancelled() }}
         run: yarn test:reconcile:legacy
 
   # Security invariant / property tests for the reward bookkeeping (Foundry).
