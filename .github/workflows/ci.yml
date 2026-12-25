@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: yarn
@@ -77,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: yarn
@@ -101,7 +101,7 @@ jobs:
 
       # No yarn cache here on purpose: yarn does not re-hash cached packages, so
       # this job downloads every package and checks it against yarn.lock.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -148,11 +148,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.5.1
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: yarn
@@ -178,8 +178,8 @@ jobs:
   # intentional tx.origin flash-loan guard and bonding-curve divide-before-multiply
   # in BasePool, partial tuple destructuring, and the test mocks) are all analyzed
   # and remain visible as advisory Slither output without failing the build.
-  # Pinned to slither 0.11.4 (the action container's Python<3.10 ceiling) for
-  # reproducibility; reuses the node-22 hardhat build via ignore-compile. This repo
+  # Pinned to slither 0.11.4 so that a new release cannot change the results;
+  # reuses the node-22 hardhat build via ignore-compile. This repo
   # is dual foundry+hardhat, so Slither is forced onto the hardhat framework
   # (artifacts/build-info) — otherwise crytic-compile auto-selects foundry and fails.
   slither:
@@ -190,7 +190,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # No yarn cache here on purpose: yarn does not re-hash cached packages, so
       # this job downloads every package and checks it against yarn.lock.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Install node dependencies (for OpenZeppelin imports)
@@ -198,7 +198,7 @@ jobs:
       - name: Compile (hardhat) so Slither reuses the verified build
         run: npx hardhat compile
       - name: Run Slither
-        uses: crytic/slither-action@4fd765aeef19915d04ddf0be90c2930036a774d8 # v0.4.1
+        uses: crytic/slither-action@b52cc1cbfee9ca3e8722dd5224299d16c9a6b80f # v0.4.2
         with:
           slither-config: slither.config.json
           fail-on: high
