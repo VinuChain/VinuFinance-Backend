@@ -14,7 +14,7 @@ testEveryRead({
 }, {
   // No receipt for a transaction that the Explorer lists: an error, unless the
   // Explorer itself places the transaction after the pinned block.
-  "result null": [4, ({ method, params }) => method === "eth_getTransactionReceipt"
+  "result null": [5, ({ method, params }) => method === "eth_getTransactionReceipt"
     && ([LATER_TX, PENDING_TX].includes(params[0]) ? ["AVAILABLE", 2, []] : ["UNAVAILABLE", 1, ["ANALYTICS_UNAVAILABLE"]])],
 });
 

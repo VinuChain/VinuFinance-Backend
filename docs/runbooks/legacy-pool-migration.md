@@ -12,7 +12,7 @@ The RPC portion performs only `eth_chainId`, `eth_blockNumber`,
 `eth_getBlockByNumber`, `eth_getCode`, bounded `eth_getLogs`, read-only
 `eth_call`, `eth_getTransactionReceipt`, and `trace_transaction` requests. The
 script refuses any other method. The report also uses the public HTTPS VinuExplorer v2
-address-transaction and per-transaction token-transfer endpoints for the
+block, address-transaction and per-transaction token-transfer endpoints for the
 fixed Controller plus ten legacy pool addresses. It has no signer,
 private-key, token-transfer, governance, pause, or deployment capability.
 Production Explorer requests are pinned to `https://mainnet.vinuexplorer.org`;
@@ -71,9 +71,33 @@ derived from the transaction and event history.
 
 **Explorer limits.** HTTP 429, HTTP 5xx and timeouts are retried after about 1, 2
 and 4 seconds, or after `Retry-After` up to 30 seconds. These waits count towards
-the 120-second budget. The Explorer can list transactions that are pending or
-newer than the block of the report. Those are left out, but only after the RPC
-confirms with the receipt that they are not in that block or an earlier one.
+the 120-second budget, and a wait that would pass it is not started. Token
+transfers get one attempt, because the RPC trace replaces them.
+
+**Explorer transactions.** The Explorer must have indexed the block of the report,
+with the same hash; a missing block is retried like a timeout. For each
+transaction that the Explorer does not list as a success up to that block, the
+receipt decides. It is left out when the RPC places it in a later block, or has no
+receipt for it and the Explorer does not place it in the report's range either. It
+counts as failed when its receipt says so. Anything else is an error, such as a
+successful transaction that the Explorer still lists as unfinished.
+
+A head run is also an error when the Explorer lists no transactions for an address,
+when the borrow transactions of a pool do not match its loans, or when the
+Controller holds revenue without a known source. Known sources are borrow fees,
+direct deposits, and what a pool without shares had left when liquidity was added
+again.
+
+Two limits remain:
+
+- A `repay`, `collectReward` or `depositRewardSupply` that is missing from an
+  otherwise current Explorer index is not noticed. Repaid loans, balances and
+  claimed revenue are still right, because they come from the RPC. The historical
+  `repay` count and the lists of reward deposits and collections can be too short,
+  and a `rewardSupply` marked as derived relies on those lists.
+- The Explorer lists a transaction only under the address it was sent to. A borrow
+  or a direct deposit through another contract therefore gives an error on every
+  run, although nothing is wrong on chain. The finding names the pool or the token.
 
 **Output on stderr.** Each error finding has its own line, with the expected and
 the actual value. Every run, successful or not, also prints one line with the

@@ -69,21 +69,23 @@ export function virtualTime(t, { random = 0 } = {}) {
 // A complete legacy deployment: every read matches the manifest.
 // - lpPool has one current LP and one open loan, taken with a borrow.
 // - The Controller has one direct deposit, whose transfers need the trace fallback.
-// - One transaction was mined after the pinned block, and one is still pending.
+// - One transaction failed, one was mined after the pinned block, and one is still
+//   pending. The Explorer marks the failed one as unfinished, as the real one does.
 export const HEAD = 600_000;
 const CODE = "0x6001";
 export const OWNER = `0x${"a1".repeat(20)}`;
 const BORROWER = `0x${"b2".repeat(20)}`;
-const HASH = `0x${"11".repeat(32)}`;
-const DEPOSIT_TX = `0x${"d1".repeat(32)}`;
+export const HASH = `0x${"11".repeat(32)}`;
+export const DEPOSIT_TX = `0x${"d1".repeat(32)}`;
 export const BORROW_TX = `0x${"d2".repeat(32)}`;
 export const LATER_TX = `0x${"d3".repeat(32)}`;
 export const PENDING_TX = `0x${"d4".repeat(32)}`;
+export const FAILED_TX = `0x${"d5".repeat(32)}`;
 const DEPOSIT = 5n;
 const SHARES = 1_000n;
 const COLLATERAL = 700n;
 export const FEE = 7n;
-const hex = (value) => `0x${BigInt(value).toString(16)}`;
+export const hex = (value) => `0x${BigInt(value).toString(16)}`;
 const words = (...values) => `0x${values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("")}`;
 const selectors = new Map();
 export const selectorOf = (signature) => {
@@ -99,7 +101,7 @@ for (const item of [...Object.values(manifest.contracts), ...Object.values(manif
 }
 export const controller = manifest.contracts.controller;
 const wvc = manifest.tokens.wvc.address;
-const lpPool = manifest.pools[0];
+export const lpPool = manifest.pools[0];
 const feeToken = manifest.tokens[lpPool.collateralToken];
 const now = manifest.network.observedBlockTimestamp;
 const poolLiquidity = (pool) => (pool === lpPool ? BigInt(pool.config.minLiquidity) + SHARES : 0n);
@@ -164,7 +166,12 @@ function call({ to, data }) {
 
 const EXIT_SELECTOR = selectorOf("removeLiquidity(address,uint128)");
 const REWARD_SELECTOR = selectorOf("rewardSupply()");
-const BORROW_LOG = log(lpPool.address, HEAD - 2, BORROW_TX, encodeEvent(ANALYTICS_POOL_INTERFACE, "Borrow", { borrower: BORROWER, collateral: COLLATERAL }));
+export const borrowReceipt = (loanIdx = 1) => ({
+  transactionHash: BORROW_TX, blockNumber: hex(HEAD - 1), status: "0x1", logs: [log(lpPool.address, HEAD - 1, BORROW_TX, encodeEvent(ANALYTICS_POOL_INTERFACE, "Borrow", { borrower: BORROWER, collateral: COLLATERAL, loanIdx }))],
+});
+
+const transferCall = (from, to, amount, token) => ({ type: "call", action: { from, to: token, input: `${selectorOf("transferFrom(address,address,uint256)")}${words(from, to, amount).slice(2)}` } });
+export const BORROW_TRACE = [transferCall(BORROWER, lpPool.address, COLLATERAL + FEE, feeToken.address), transferCall(lpPool.address, controller.address, FEE, feeToken.address)];
 
 function rpcResult(method, params) {
   switch (method) {
@@ -176,8 +183,9 @@ function rpcResult(method, params) {
     case "eth_call": return call(params[0]);
     case "eth_getTransactionReceipt":
       if (params[0] === PENDING_TX) return null;
-      return { transactionHash: params[0], blockNumber: hex(params[0] === LATER_TX ? HEAD + 1 : HEAD - 1), status: "0x1", logs: params[0] === BORROW_TX ? [BORROW_LOG] : [] };
-    case "trace_transaction": return [{ type: "call", action: { from: OWNER, to: wvc, input: `${selectorOf("transferFrom(address,address,uint256)")}${words(OWNER, controller.address, DEPOSIT).slice(2)}` } }];
+      if (params[0] === BORROW_TX) return borrowReceipt();
+      return { transactionHash: params[0], blockNumber: hex(params[0] === LATER_TX ? HEAD + 1 : HEAD - 1), status: params[0] === FAILED_TX ? "0x0" : "0x1", logs: [] };
+    case "trace_transaction": return [transferCall(OWNER, controller.address, DEPOSIT, wvc)];
     default: throw new Error(`Unexpected RPC method ${method}`);
   }
 }
@@ -185,7 +193,12 @@ function rpcResult(method, params) {
 export function explorerPage(url) {
   const tx = (hash, from, to, input, block = HEAD - 1, result = "success") => ({ hash, raw_input: input, block_number: block, from: { hash: from }, to: { hash: to }, result });
   const transfer = (index, from, to, value) => ({ transaction_hash: BORROW_TX, log_index: String(index), from: { hash: from }, to: { hash: to }, token: { address: feeToken.address }, total: { value: String(value), decimals: String(feeToken.decimals) } });
-  let items = [];
+  const create = () => {
+    const pool = manifest.pools.find((item) => url.includes(item.address));
+    return { ...tx(pool.creationTxHash, OWNER, pool.address, "0x6001", pool.creationBlock), to: null };
+  };
+  let items;
+  if (url.endsWith(`/blocks/${HEAD}`)) return json({ height: HEAD, hash: HASH });
   if (url.includes(`${DEPOSIT_TX}/token-transfers`)) return status(503);
   if (url.includes(`${BORROW_TX}/token-transfers`)) {
     items = [transfer(1, BORROWER, lpPool.address, COLLATERAL + FEE), transfer(2, lpPool.address, controller.address, FEE)];
@@ -195,11 +208,23 @@ export function explorerPage(url) {
     items = [
       tx(PENDING_TX, OWNER, lpPool.address, "0x", null, "pending"),
       tx(LATER_TX, OWNER, lpPool.address, "0x", HEAD + 1),
+      tx(FAILED_TX, OWNER, lpPool.address, "0x", HEAD - 3, "awaiting_internal_transactions"),
       tx(BORROW_TX, BORROWER, lpPool.address, ANALYTICS_POOL_INTERFACE.encodeFunctionData("borrow", [BORROWER, COLLATERAL + FEE, 0, 0, 0, 0])),
+      create(),
     ];
+  } else {
+    items = [create()];
   }
   return json({ items, next_page_params: null });
 }
+
+// An Explorer that changes the address lists: edit(items, url) returns the new list.
+export const editedExplorer = (edit) => async (url) => {
+  const response = explorerPage(url);
+  if (!/\/addresses\/\w+\/transactions$/.test(url)) return response;
+  const page = await response.json();
+  return json({ ...page, items: edit(page.items, url) });
+};
 
 // intercept(index, request) may replace the answer to one RPC request.
 export async function reconcile(t, { intercept = () => undefined, explorer = explorerPage, args = [] } = {}) {

@@ -51,7 +51,6 @@ const RPC_BACKOFF_MS = 1_000;
 const RPC_MAX_BACKOFF_MS = 60_000;
 const UINT256_MAX_DECIMAL = ((1n << 256n) - 1n).toString();
 const PRODUCTION_EXPLORER_ORIGIN = "https://mainnet.vinuexplorer.org";
-const EXPLORER_RESULT_VALUES = new Set(["success", "error", "failed", "reverted", "awaiting_internal_transactions", "pending"]);
 const NEW_SUB_POOL_INTERFACE = new ethersUtils.Interface([
   "event NewSubPool(address loanCcyToken,address collCcyToken,uint256 loanTenor,uint256 maxLoanPerColl,uint256 r1,uint256 r2,uint256 liquidityBnd1,uint256 liquidityBnd2,uint256 minLoan,uint256 creatorFee,address poolController,uint96 rewardCoefficient)",
 ]);
@@ -61,6 +60,8 @@ const LP_INTERFACE = new ethersUtils.Interface([
   "function getLpInfo(address) view returns (uint32 fromLoanIdx,uint32 earliestRemove,uint32 currSharePtr,uint256[] sharesOverTime,uint256[] loanIdxsWhereSharesChanged)",
 ]);
 const ADD_LIQUIDITY_TOPIC = LP_INTERFACE.getEventTopic("AddLiquidity");
+const TRANSFER_INTERFACE = new ethersUtils.Interface(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
+const TRANSFER_TOPIC = TRANSFER_INTERFACE.getEventTopic("Transfer");
 const ANALYTICS_POOL_INTERFACE = new ethersUtils.Interface([
   "function borrow(address,uint128,uint128,uint128,uint256,uint256)",
   "function repay(uint256,address)",
@@ -196,9 +197,13 @@ function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs =
   return { startedAt: Date.now() - waitedMs(), requests: 0, maxRequests, timeoutMs, waitedMs };
 }
 
+function assertAnalyticsTime(budget, nextWaitMs = 0) {
+  if (budget && Date.now() + nextWaitMs - budget.waitedMs() - budget.startedAt >= budget.timeoutMs) throw new Error(`Analytics request budget exceeded ${budget.timeoutMs}ms`);
+}
+
 function consumeAnalyticsBudget(budget) {
   if (!budget) return;
-  if (Date.now() - budget.waitedMs() - budget.startedAt >= budget.timeoutMs) throw new Error(`Analytics request budget exceeded ${budget.timeoutMs}ms`);
+  assertAnalyticsTime(budget);
   budget.requests += 1;
   if (budget.requests > budget.maxRequests) throw new Error(`Analytics request budget exceeded ${budget.maxRequests} requests`);
 }
@@ -217,9 +222,8 @@ function validateExplorerAddressTransaction(item, index) {
   if (!isPlainObject(item)) throw new Error(`${label} must be an object`);
   if (!validHash(item.hash)) throw new Error(`${label}.hash is invalid`);
   if (!validHex(item.raw_input) || Buffer.byteLength(item.raw_input, "utf8") > EXPLORER_MAX_RAW_INPUT_BYTES) throw new Error(`${label}.raw_input is invalid or oversized`);
-  // A pending transaction has no block yet.
-  const pending = item.block_number === null && item.result === "pending";
-  if (!pending && (!Number.isSafeInteger(item.block_number) || item.block_number < 0)) throw new Error(`${label}.block_number is invalid`);
+  // A pending or dropped transaction has no block. Its receipt decides.
+  if (item.block_number !== null && (!Number.isSafeInteger(item.block_number) || item.block_number < 0)) throw new Error(`${label}.block_number is invalid`);
   if (!isPlainObject(item.from) || !ADDRESS_RE.test(item.from.hash)) throw new Error(`${label}.from.hash is invalid`);
   if (item.to !== null && item.to !== undefined && (!isPlainObject(item.to) || !ADDRESS_RE.test(item.to.hash))) throw new Error(`${label}.to.hash is invalid`);
   if (typeof item.result !== "string") throw new Error(`${label}.result is invalid`);
@@ -265,14 +269,14 @@ class ExplorerClient {
   }
 
   // Returns { value }, or { problem } when a retry may help.
-  async attempt(url) {
+  async attempt(url, retryNotFound) {
     const signal = AbortSignal.timeout(this.timeoutMs);
     try {
       const response = await this.fetchImpl(url, { headers: { accept: "application/json" }, signal });
       if (!response?.ok) {
         response?.body?.cancel().catch(() => {});
         const problem = `Explorer HTTP ${response?.status ?? "unknown"}`;
-        if (response?.status !== 429 && !(response?.status >= 500)) throw new Error(problem);
+        if (response?.status !== 429 && !(response?.status >= 500) && !(retryNotFound && response?.status === 404)) throw new Error(problem);
         return { problem, waitMs: retryAfterMs(response.headers.get("retry-after")) };
       }
       const body = await response.text();
@@ -288,7 +292,7 @@ class ExplorerClient {
     }
   }
 
-  async request(path, query = {}) {
+  async request(path, query = {}, { maxAttempts = EXPLORER_MAX_ATTEMPTS, retryNotFound = false, budget } = {}) {
     if (typeof path !== "string" || !path.startsWith("/")) throw new Error("Explorer API path must be absolute");
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(query)) {
@@ -297,24 +301,31 @@ class ExplorerClient {
     for (let attempt = 1; ; attempt += 1) {
       this.stats.requests += 1;
       if (attempt > 1) this.stats.retries += 1;
-      const { value, problem, waitMs } = await this.attempt(url.toString());
+      const { value, problem, waitMs } = await this.attempt(url.toString(), retryNotFound);
       if (problem === undefined) return value;
-      if (attempt >= EXPLORER_MAX_ATTEMPTS) throw new Error(`${problem}, after ${attempt} attempts`);
+      if (attempt >= maxAttempts) throw new Error(`${problem}, after ${attempt} attempt(s)`);
       const pauseMs = Math.max(waitMs, backoffWithJitter(attempt, EXPLORER_BACKOFF_MS, EXPLORER_MAX_WAIT_MS));
       if (pauseMs > EXPLORER_MAX_WAIT_MS) throw new Error(`${problem}, and the requested wait is over ${EXPLORER_MAX_WAIT_MS}ms`);
+      assertAnalyticsTime(budget, pauseMs);
       this.stats.waitedMs += pauseMs;
       await timers.setTimeout(pauseMs);
     }
   }
 
-  addressTransactions(address, pageParams = undefined) {
-    if (!ADDRESS_RE.test(address)) throw new Error(`Invalid Explorer address: ${address}`);
-    return this.request(`/addresses/${address}/transactions`, pageParams);
+  // The index can be a little behind the RPC, so a missing block is retried.
+  block(number, budget) {
+    return this.request(`/blocks/${number}`, {}, { retryNotFound: true, budget });
   }
 
+  addressTransactions(address, pageParams = undefined, budget = undefined) {
+    if (!ADDRESS_RE.test(address)) throw new Error(`Invalid Explorer address: ${address}`);
+    return this.request(`/addresses/${address}/transactions`, pageParams, { budget });
+  }
+
+  // One attempt: when it fails, the caller reads the RPC trace instead.
   transactionTransfers(hash, pageParams = undefined) {
     if (!validHash(hash)) throw new Error(`Invalid Explorer transaction hash: ${hash}`);
-    return this.request(`/transactions/${hash}/token-transfers`, pageParams);
+    return this.request(`/transactions/${hash}/token-transfers`, pageParams, { maxAttempts: 1 });
   }
 }
 
@@ -335,7 +346,7 @@ async function readExplorerAddressTransactions(client, address, {
     pages += 1;
     if (pages > maxPages) throw new Error(`Explorer page cap exceeded for ${address}`);
     consumeAnalyticsBudget(budget);
-    const page = validateExplorerAddressTransactionPage(await client.addressTransactions(address, pageParams));
+    const page = validateExplorerAddressTransactionPage(await client.addressTransactions(address, pageParams, budget));
     if (transactions.length + page.items.length > maxTransactions) throw new Error(`Explorer transaction cap exceeded for ${address}`);
     for (const item of page.items) {
       const hash = item.hash.toLowerCase();
@@ -475,11 +486,12 @@ class RpcError extends Error {
   }
 }
 
-// go-vinu sends code 3 only for a revert that returned data. Other EVM failures,
-// a revert without data included, use its default code -32000, and so do
-// timeouts and database errors. So match the texts in its core/vm/errors.go.
+// go-vinu sends code 3 only for a revert that returned data, and its text always
+// starts with "execution reverted". Other EVM failures, a revert without data
+// included, use its default code -32000, and so do timeouts and database errors.
+// So match the texts in its core/vm/errors.go.
 const EVM_FAILURE_RE = /^(execution reverted(: .*)?|out of gas|contract creation code storage out of gas|max call depth exceeded|insufficient balance for transfer|contract address collision|max (code|initcode) size exceeded|invalid jump destination|write protection|return data out of bounds|gas uint64 overflow|invalid code: must not begin with 0xef|stack underflow \(.*\)|stack limit reached .*|invalid opcode: .*)$/s;
-const isEvmFailure = ({ code, rpcMessage }) => code === 3 || (code === -32000 && EVM_FAILURE_RE.test(rpcMessage));
+const isEvmFailure = ({ code, rpcMessage }) => (code === 3 && rpcMessage.startsWith("execution reverted")) || (code === -32000 && EVM_FAILURE_RE.test(rpcMessage));
 // trie/errors.go: the node does not hold the state for the requested block.
 const isMissingTrieNode = ({ code, rpcMessage }) => code === -32000 && /^missing trie node\b/.test(rpcMessage);
 // go-vinu has no such error. Gateways in front of a node use these.
@@ -1276,6 +1288,7 @@ function analyticsSource(manifest, block, retrievedAt) {
     api: "VinuExplorer v2 address transaction index",
     apiBaseUrl,
     endpoints: [
+      "/blocks/{number}",
       "/addresses/{address}/transactions",
       "/transactions/{hash}/token-transfers",
     ],
@@ -1285,7 +1298,7 @@ function analyticsSource(manifest, block, retrievedAt) {
     fixedAddresses: [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)],
     assumptions: [
       "Address pages were schema-validated and exhausted through the resolved retrieval block.",
-      "Only successful transactions are used for calldata analytics; failed transactions remain explicitly counted and excluded.",
+      "Only successful transactions are used for calldata analytics; failed transactions, confirmed by their receipts, remain explicitly counted and excluded.",
       "Integer token amounts retain the token contract decimals from the RPC manifest; no cross-token TVL conversion is implied.",
       "RPC state, receipts, bounded logs, and eth_call values remain authoritative for on-chain balances and current loan state.",
     ],
@@ -1433,41 +1446,77 @@ function buildLiquidityAnalytics(manifest, poolReports) {
   }));
 }
 
-// The Explorer always answers for its own head, so it can list transactions mined
-// after the pinned block. Drop one only if the RPC agrees that it is later: a
-// wrong Explorer block number must not hide a transaction this report covers.
-async function dropLaterTransactions(rpc, transactions, retrievalBlock, budget) {
-  const kept = [];
+// The address pages are complete only if the Explorer has indexed the block of this
+// report. Check that before the pages are read.
+async function assertExplorerIndexed(explorer, block, retrievalBlock, budget) {
+  consumeAnalyticsBudget(budget);
+  let indexed;
+  try {
+    indexed = await explorer.block(retrievalBlock, budget);
+  } catch (error) {
+    throw new Error(`Explorer block ${retrievalBlock} could not be read: ${error.message}`);
+  }
+  if (indexed?.height !== retrievalBlock || String(indexed.hash).toLowerCase() !== block.hash.toLowerCase()) {
+    throw new Error(`Explorer block ${retrievalBlock} does not match RPC block ${block.hash}`);
+  }
+}
+
+// Only the Explorer's "success" up to the block of this report is used as it is.
+// For every other transaction the receipt decides: the Explorer also lists later
+// and pending ones, and for failed ones it passes on any error text. Returns the
+// transactions up to that block, where all that are not "success" have failed.
+async function settleTransactions(rpc, transactions, retrievalBlock, budget) {
+  const settled = [];
   for (const item of transactions) {
-    if (item.block_number !== null && item.block_number <= retrievalBlock) {
-      kept.push(item);
+    const inRange = item.block_number !== null && item.block_number <= retrievalBlock;
+    const succeeded = item.result.toLowerCase() === "success";
+    if (inRange && succeeded) {
+      settled.push(item);
       continue;
     }
     consumeAnalyticsBudget(budget);
     const receipt = await rpc.request("eth_getTransactionReceipt", [item.hash]);
-    if (receipt !== null && !(BigInt(receipt.blockNumber) > BigInt(retrievalBlock))) {
-      throw new Error(`Explorer places transaction ${item.hash} after retrieval block ${retrievalBlock}, but its receipt is in block ${BigInt(receipt.blockNumber)}`);
+    if (receipt === null ? !inRange : BigInt(receipt.blockNumber) > BigInt(retrievalBlock)) continue;
+    if (receipt === null || succeeded || receipt.status !== "0x0") {
+      const actual = receipt === null ? "it has no receipt" : `its receipt has status ${receipt.status} in block ${BigInt(receipt.blockNumber)}`;
+      throw new Error(`Explorer lists transaction ${item.hash} as "${item.result}" in block ${item.block_number}, but ${actual}`);
+    }
+    settled.push(item);
+  }
+  return settled;
+}
+
+// When liquidity is added to a pool without shares, the pool sends what was left in
+// it to the Controller as revenue. Its receipt is the only record of that.
+async function readPoolRemainders(rpc, manifest, inventories, token, budget) {
+  const controller = manifest.contracts.controller.address;
+  let total = 0n;
+  for (const pool of manifest.pools) {
+    if (!sameAddress(manifest.tokens[pool.loanToken].address, token)) continue;
+    for (const item of successfulExplorerTransactions(inventories.get(pool.address.toLowerCase()))) {
+      const receipt = await readReceipt(rpc, item.hash, budget);
+      for (const log of receiptLogsFor(receipt, token, TRANSFER_TOPIC)) {
+        const { from, to, value } = TRANSFER_INTERFACE.parseLog(log).args;
+        if (sameAddress(from, pool.address) && sameAddress(to, controller)) total += BigInt(value.toString());
+      }
     }
   }
-  return kept;
+  return total;
 }
 
 async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReports, controllerState, controllerEvents, lpPositions, findings, budget = createAnalyticsBudget()) {
   const retrievedAt = new Date().toISOString();
   const source = analyticsSource(manifest, block, retrievedAt);
   const addresses = [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)];
+  const { retrievalBlock } = source;
+  await assertExplorerIndexed(explorer, block, retrievalBlock, budget);
   const inventories = new Map();
   for (const address of addresses) {
     const inventory = await readExplorerAddressTransactions(explorer, address, { budget });
+    inventory.transactions = await settleTransactions(rpc, inventory.transactions, retrievalBlock, budget);
+    // Every address is a contract, so at least its creation must be listed.
+    if (!inventory.transactions.length) throw new Error(`Explorer lists no transactions for ${address}`);
     inventories.set(address.toLowerCase(), inventory);
-  }
-
-  const retrievalBlock = typeof block.number === "number" ? block.number : Number(BigInt(block.number));
-  for (const inventory of inventories.values()) {
-    inventory.transactions = await dropLaterTransactions(rpc, inventory.transactions, retrievalBlock, budget);
-    for (const item of inventory.transactions) {
-      if (!EXPLORER_RESULT_VALUES.has(item.result.toLowerCase())) throw new Error(`Explorer transaction ${item.hash} has an unsupported result status`);
-    }
   }
   const controllerInventory = inventories.get(manifest.contracts.controller.address.toLowerCase());
   const controllerTransactions = successfulExplorerTransactions(controllerInventory);
@@ -1517,6 +1566,12 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
         controllerTransfer: controllerTransfer.toString(),
         transferSource: transfers.source,
       });
+    }
+    const expectedLoans = poolReports.find((item) => item.id === pool.id).loans.records.map((loan) => loan.loanIdx).join(",");
+    const recordedLoans = borrowRecords.filter((item) => item.pool === pool.id).map((item) => item.loanIdx).sort((left, right) => Number(left) - Number(right)).join(",");
+    if (recordedLoans !== expectedLoans) {
+      addFinding(findings, "error", "ANALYTICS_BORROW_RECORDS_MISMATCH", `${pool.id}.borrowRecords`, `loans ${expectedLoans || "none"}`, `loans ${recordedLoans || "none"}`);
+      throw new Error(`Borrow transactions do not match the loans of ${pool.id}`);
     }
   }
 
@@ -1590,8 +1645,9 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
     const directRevenue = directRevenueByToken.get(address) ?? 0n;
     const snapshots = snapshotCollectedByToken.get(address) ?? 0n;
     const currentRevenue = BigInt(controllerState.revenue[key]?.currentRevenue ?? "0");
-    const knownRevenue = borrowFees + directRevenue;
     const grossRevenue = snapshots + currentRevenue;
+    const poolRemainders = grossRevenue > borrowFees + directRevenue ? await readPoolRemainders(rpc, manifest, inventories, address, budget) : 0n;
+    const knownRevenue = borrowFees + directRevenue + poolRemainders;
     if (controllerTransfers !== borrowFees) {
       addFinding(findings, "error", "ANALYTICS_CONTROLLER_FEE_RECONCILIATION_MISMATCH", `fees.${key}.controllerTransfer`, borrowFees, controllerTransfers);
       throw new Error(`Controller fee transfer mismatch for ${key}`);
@@ -1600,12 +1656,17 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
       addFinding(findings, "error", "ANALYTICS_REVENUE_NEGATIVE_RESIDUAL", `fees.${key}.grossRevenue`, grossRevenue, knownRevenue);
       throw new Error(`Controller revenue residual is negative for ${key}`);
     }
+    if (knownRevenue < grossRevenue) {
+      addFinding(findings, "error", "ANALYTICS_REVENUE_UNATTRIBUTED", `fees.${key}.grossRevenue`, knownRevenue, grossRevenue);
+      throw new Error(`Controller revenue has no known source for part of ${key}`);
+    }
     fees[key] = {
       token: key,
       tokenAddress: address,
       borrowFees: borrowFees.toString(),
       controllerFeeTransfers: controllerTransfers.toString(),
       directRevenue: directRevenue.toString(),
+      poolRemainders: poolRemainders.toString(),
       snapshotCollectedRevenue: snapshots.toString(),
       currentRevenue: currentRevenue.toString(),
       grossRevenue: grossRevenue.toString(),
