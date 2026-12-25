@@ -10,11 +10,12 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on the same ref to save runner minutes. Runs on main
-# are never cancelled, so every merged commit gets a complete CI result.
+# Cancel superseded runs on the same ref to save runner minutes. On main the
+# group is per commit, so a newer merge neither cancels a running run nor
+# replaces a queued one: every merged commit gets a complete CI result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # Compile + the inherited MYSO core / delta suite (Hardhat).
