@@ -132,6 +132,21 @@ Emitted when claimed repayments are reinvested.
 
 ---
 
+### RewardDebtUpdated
+
+```solidity
+event RewardDebtUpdated(
+    address indexed account,
+    uint256 requested,
+    uint256 credited,
+    uint256 pendingDebt
+)
+```
+
+Emitted when an LP's uncredited reward changes.
+
+---
+
 ### ApprovalUpdate
 
 ```solidity

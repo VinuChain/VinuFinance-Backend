@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/interfaces/IERC165.sol";
 
@@ -78,17 +79,9 @@ contract RewardWhitelistAccountingTest is Test {
         ZeroDecimalTestToken collateral,
         ToggleRewardController controller
     ) internal returns (BasePool pool) {
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loan));
-        tokens[1] = IERC20(address(collateral));
-        uint256[] memory rates = new uint256[](2);
-        rates[0] = 2e17;
-        rates[1] = 2e16;
-        uint256[] memory bounds = new uint256[](2);
-        bounds[0] = 5_000;
-        bounds[1] = 10_000;
         pool = new BasePool(
-            tokens, 0, LOAN_TENOR, 1, rates, bounds, 200, 0, 5_000, IController(address(controller)), REWARD_COEFFICIENT
+            tokenPair(loan, collateral), 0, LOAN_TENOR, 1, uintPair(2e17, 2e16), uintPair(5_000, 10_000),
+            200, 0, 5_000, IController(address(controller)), REWARD_COEFFICIENT
         );
     }
 

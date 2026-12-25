@@ -1463,6 +1463,7 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
   for (const claim of controllerEvents.claims) addBigInt(claimedByToken, claim.token, BigInt(claim.amount));
 
   const portfolioByToken = new Map();
+  const portfolioByOwner = new Map();
   for (const poolPosition of lpPositions.pools) {
     const pool = manifest.pools.find((item) => item.id === poolPosition.id);
     const token = manifest.tokens[pool.loanToken];
@@ -1472,12 +1473,6 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
     existing.currentShares += BigInt(poolPosition.observedShares);
     existing.redeemableLiquidity += BigInt(poolPosition.observedEntitlement);
     portfolioByToken.set(key, existing);
-  }
-  const portfolio = [...portfolioByToken.values()].map((value) => ({ ...value, currentShares: value.currentShares.toString(), redeemableLiquidity: value.redeemableLiquidity.toString() }));
-  const portfolioByOwner = new Map();
-  for (const poolPosition of lpPositions.pools) {
-    const pool = manifest.pools.find((item) => item.id === poolPosition.id);
-    const token = manifest.tokens[pool.loanToken];
     for (const position of poolPosition.positions) {
       const { owner } = position;
       const existing = portfolioByOwner.get(owner) ?? { owner, currentPositions: 0, positions: [], redeemableByToken: new Map() };
@@ -1494,6 +1489,7 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
       portfolioByOwner.set(owner, existing);
     }
   }
+  const portfolio = [...portfolioByToken.values()].map((value) => ({ ...value, currentShares: value.currentShares.toString(), redeemableLiquidity: value.redeemableLiquidity.toString() }));
   const users = [...portfolioByOwner.values()].map((user) => ({
     owner: user.owner,
     currentPositions: user.currentPositions,

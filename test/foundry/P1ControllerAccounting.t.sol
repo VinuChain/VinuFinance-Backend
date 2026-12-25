@@ -7,6 +7,7 @@ import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken} from "./mocks/TestTokens.sol";
 
 contract SpoofPool is IPausable {
@@ -55,22 +56,13 @@ contract P1ControllerAccountingTest is Test {
         TestToken collateral,
         Controller controller
     ) internal pure returns (bytes memory) {
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loan));
-        tokens[1] = IERC20(address(collateral));
-        uint256[] memory rates = new uint256[](2);
-        rates[0] = 2e17;
-        rates[1] = 2e16;
-        uint256[] memory bounds = new uint256[](2);
-        bounds[0] = 5_000;
-        bounds[1] = 10_000;
         return abi.encode(
-            tokens,
+            tokenPair(loan, collateral),
             uint256(18),
             uint256(86_400),
             uint256(1),
-            rates,
-            bounds,
+            uintPair(2e17, 2e16),
+            uintPair(5_000, 10_000),
             uint256(200),
             uint256(0),
             uint256(5_000),

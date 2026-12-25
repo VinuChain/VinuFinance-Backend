@@ -8,6 +8,7 @@ import {MockFakeController} from "../../contracts/MockFakeController.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -171,36 +172,18 @@ contract FundSafetyTest is Test {
         uint256 minLoan
     ) internal returns (BasePool pool) {
         pool = new BasePool(
-            _tokens(loan, collateral),
+            tokenPair(loan, collateral),
             collDecimals,
             tenor,
             MAX_LOAN_PER_COLL,
-            _rates(),
-            _bounds(),
+            uintPair(R1, R2),
+            uintPair(BND1, BND2),
             minLoan,
             CREATOR_FEE,
             MIN_LIQUIDITY,
             controller,
             REWARD_COEFFICIENT
         );
-    }
-
-    function _tokens(IERC20 loan, IERC20 collateral) internal pure returns (IERC20[] memory tokens) {
-        tokens = new IERC20[](2);
-        tokens[0] = loan;
-        tokens[1] = collateral;
-    }
-
-    function _rates() internal pure returns (uint256[] memory rates) {
-        rates = new uint256[](2);
-        rates[0] = R1;
-        rates[1] = R2;
-    }
-
-    function _bounds() internal pure returns (uint256[] memory bounds) {
-        bounds = new uint256[](2);
-        bounds[0] = BND1;
-        bounds[1] = BND2;
     }
 
     function _approveAndFund(TestToken token, address account, uint256 amount, address spender) internal {
@@ -544,7 +527,7 @@ contract FundSafetyTest is Test {
 
         // At the minimum valid loan, the low-liquidity rate peak must still
         // produce a repayment that fits LoanInfo.repayment (uint128).
-        uint256[] memory excessiveRates = _rates();
+        uint256[] memory excessiveRates = uintPair(R1, R2);
         excessiveRates[0] =
             ((uint256(type(uint128).max) - MIN_LOAN + 1) * 1e18 - 1) /
                 MIN_LOAN /
@@ -552,12 +535,12 @@ contract FundSafetyTest is Test {
             1;
         vm.expectRevert(bytes("Rate parameters too large."));
         new BasePool(
-            _tokens(IERC20(address(loan)), IERC20(address(collateral))),
+            tokenPair(IERC20(address(loan)), IERC20(address(collateral))),
             0,
             LOAN_TENOR,
             MAX_LOAN_PER_COLL,
             excessiveRates,
-            _bounds(),
+            uintPair(BND1, BND2),
             MIN_LOAN,
             CREATOR_FEE,
             MIN_LIQUIDITY,

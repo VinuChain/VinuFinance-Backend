@@ -3123,7 +3123,7 @@ describe('test BasePool', function () {
                 })
 
                 it('votes and executes a pause', async function () {
-                    const [alice, bob] = await setupVoters()
+                    const [, bob] = await setupVoters()
 
                     const tx1 = await controllerContract.connect(bob).vote(0)
 
@@ -3176,7 +3176,7 @@ describe('test BasePool', function () {
                 })
 
                 it('removes a vote after executing', async function () {
-                    const [alice, bob] = await setupVoters()
+                    const [, bob] = await setupVoters()
                     await controllerContract.connect(bob).vote(0)
 
                     expect(await contract.paused()).to.be.deep.equal(true)
@@ -3197,7 +3197,7 @@ describe('test BasePool', function () {
                 })
 
                 it('withdraws after removing all votes', async function () {
-                    const [alice, bob] = await setupVoters()
+                    const [, bob] = await setupVoters()
                     await controllerContract.connect(bob).vote(0)
 
                     expect(await contract.paused()).to.be.deep.equal(true)
@@ -5316,8 +5316,6 @@ describe('test BasePool', function () {
             // Precomputed
             const loanAmount = 428
             const repaymentAmount = 582
-
-            const shares2 = Math.floor((repaymentAmount - loanAmount) / (liquidity - loanAmount) * shares)
 
             await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
 

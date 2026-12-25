@@ -7,6 +7,7 @@ import {EmergencyWithdrawal} from "../../contracts/EmergencyWithdrawal.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/interfaces/IERC165.sol";
@@ -110,22 +111,13 @@ contract P1AccountingTest is Test {
         IController controller,
         uint96 coefficient
     ) internal returns (BasePool pool) {
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loan));
-        tokens[1] = IERC20(address(collateral));
-        uint256[] memory rates = new uint256[](2);
-        rates[0] = R1;
-        rates[1] = R2;
-        uint256[] memory bounds = new uint256[](2);
-        bounds[0] = BND1;
-        bounds[1] = BND2;
         pool = new BasePool(
-            tokens,
+            tokenPair(loan, collateral),
             0,
             LOAN_TENOR,
             MAX_LOAN_PER_COLL,
-            rates,
-            bounds,
+            uintPair(R1, R2),
+            uintPair(BND1, BND2),
             MIN_LOAN,
             CREATOR_FEE,
             MIN_LIQUIDITY,
