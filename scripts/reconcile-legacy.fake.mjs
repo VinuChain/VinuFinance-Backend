@@ -9,10 +9,11 @@ import {
   ANALYTICS_POOL_INTERFACE,
   LP_INTERFACE,
   NEW_SUB_POOL_INTERFACE,
-  keccak256,
   loadManifest,
   main,
 } from "./reconcile-legacy.mjs";
+
+const { id, keccak256 } = ethers.utils;
 
 export const RPC_URL = "https://rpc.invalid";
 export const EXPLORER_URL = "https://mainnet.vinuexplorer.org/api/v2";
@@ -81,14 +82,14 @@ export const LATER_TX = `0x${"d3".repeat(32)}`;
 export const PENDING_TX = `0x${"d4".repeat(32)}`;
 export const FAILED_TX = `0x${"d5".repeat(32)}`;
 export const DEPOSIT = 5n;
-const SHARES = 1_000n;
+export const SHARES = 1_000n;
 export const COLLATERAL = 700n;
 export const FEE = 7n;
 export const hex = (value) => `0x${BigInt(value).toString(16)}`;
-const words = (...values) => `0x${values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("")}`;
+export const words = (...values) => `0x${values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("")}`;
 const selectors = new Map();
 export const selectorOf = (signature) => {
-  if (!selectors.has(signature)) selectors.set(signature, keccak256(Buffer.from(signature)).slice(0, 10));
+  if (!selectors.has(signature)) selectors.set(signature, id(signature).slice(0, 10));
   return selectors.get(signature);
 };
 export const same = (left, right) => left.toLowerCase() === right.toLowerCase();
@@ -103,13 +104,15 @@ export const wvc = manifest.tokens.wvc.address;
 export const lpPool = manifest.pools[0];
 export const feeToken = manifest.tokens[lpPool.collateralToken];
 const now = manifest.network.observedBlockTimestamp;
-const poolLiquidity = (pool) => (pool === lpPool ? BigInt(pool.config.minLiquidity) + SHARES : 0n);
+export const poolLiquidity = (pool) => (pool === lpPool ? BigInt(pool.config.minLiquidity) + SHARES : 0n);
 
 const log = (address, block, transactionHash, encoded) => ({ address, blockNumber: hex(block), transactionHash, blockHash: HASH, ...encoded });
 export function eventLog(address, iface, name, values, transactionHash, block = HEAD - 1) {
   const fragment = iface.getEvent(name);
   return log(address, block, transactionHash, iface.encodeEventLog(fragment, fragment.inputs.map((input) => values[input.name] ?? 1)));
 }
+// The event of a new pool. Any contract can emit it, and name its own controller.
+export const newSubPoolLog = (pool, poolController = controller.address) => eventLog(pool.address, NEW_SUB_POOL_INTERFACE, "NewSubPool", { ...pool.config, loanCcyToken: manifest.tokens[pool.loanToken].address, collCcyToken: manifest.tokens[pool.collateralToken].address, poolController }, pool.creationTxHash, pool.creationBlock);
 const TRANSFERS = new ethers.utils.Interface(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
 export const transferLog = (token, from, to, value, transactionHash, block) => eventLog(token, TRANSFERS, "Transfer", { from, to, value }, transactionHash, block);
 // What borrow() emits, in its order.
@@ -123,7 +126,7 @@ export const borrowLogs = (transactionHash, { loanIdx = 1, fee = FEE, sender = B
 // The logs and the accounts that one run sees. Tests replace single fields.
 const DEFAULT_CHAIN = {
   logs: [
-    ...manifest.pools.map((pool) => eventLog(pool.address, NEW_SUB_POOL_INTERFACE, "NewSubPool", { ...pool.config, loanCcyToken: manifest.tokens[pool.loanToken].address, collCcyToken: manifest.tokens[pool.collateralToken].address, poolController: controller.address }, pool.creationTxHash, pool.creationBlock)),
+    ...manifest.pools.map((pool) => newSubPoolLog(pool)),
     eventLog(lpPool.address, LP_INTERFACE, "AddLiquidity", { lp: OWNER }, HASH, lpPool.creationBlock + 1),
     ...borrowLogs(BORROW_TX),
     transferLog(wvc, OWNER, controller.address, DEPOSIT, DEPOSIT_TX),
@@ -138,6 +141,11 @@ const DEFAULT_CHAIN = {
   missing: () => false,
   loans: 1,
   repaid: false,
+  expiry: now + 1_000,
+  // Collateral of defaulted loans that LPs have already taken out of lpPool.
+  claimedCollateral: 0n,
+  // Loan tokens in lpPool besides its liquidity.
+  extraLoanTokens: 0n,
 };
 
 function matchingLogs(logs, { address, topics, fromBlock, toBlock }) {
@@ -167,8 +175,8 @@ function call(chain, { to, data }) {
     if (is("decimals()")) return words(token.decimals);
     const pool = manifest.pools.find((item) => same(item.address, argument));
     if (!pool) return words(chain.balance[token.address] ?? chain.revenue[token.address] ?? 0n);
-    if (manifest.tokens[pool.loanToken] === token) return words(poolLiquidity(pool));
-    return words(pool === lpPool && !chain.repaid ? COLLATERAL * BigInt(chain.loans) : 0);
+    if (manifest.tokens[pool.loanToken] === token) return words(poolLiquidity(pool) + (pool === lpPool ? chain.extraLoanTokens : 0n));
+    return words(pool === lpPool && !chain.repaid ? COLLATERAL * BigInt(chain.loans) - chain.claimedCollateral : 0);
   }
   if (same(to, controller.address)) {
     for (const [key, value] of Object.entries(controller.constructor)) if (is(`${key}()`)) return words(value);
@@ -189,7 +197,7 @@ function call(chain, { to, data }) {
   if (is("minLiquidity()")) return words(config.minLiquidity);
   if (is("collTokenDecimals()")) return words(pool.declaredCollateralDecimals);
   if (is("poolController()")) return words(controller.address);
-  if (is("loanIdxToLoanInfo(uint256)")) return words(110, COLLATERAL, 100, SHARES, now + 1_000, chain.repaid ? 1 : 0);
+  if (is("loanIdxToLoanInfo(uint256)")) return words(110, COLLATERAL, 100, SHARES, chain.expiry, chain.repaid ? 1 : 0);
   if (is("loanIdxToBorrower(uint256)")) return words(BORROWER);
   if (is("getLpInfo(address)")) {
     const values = { fromLoanIdx: 1, sharesOverTime: [SHARES] };
@@ -248,7 +256,8 @@ export const editedExplorer = (edit) => async (url) => {
 };
 
 // chain(defaults) returns the fields of the chain to replace. intercept(index,
-// request) may replace the answer to one RPC request.
+// request, init, answer) may replace the answer to one RPC request; answer()
+// returns the result it would get.
 export async function reconcile(t, { chain: change = () => ({}), intercept = () => undefined, explorer = explorerPage, args = [] } = {}) {
   const chain = { ...DEFAULT_CHAIN, ...change(DEFAULT_CHAIN) };
   chain.logs = chain.logs.map((item, index) => ({ logIndex: hex(index), ...item }));
@@ -262,7 +271,8 @@ export async function reconcile(t, { chain: change = () => ({}), intercept = () 
     const request = JSON.parse(init.body);
     requests.push(request);
     if (requests.length > 2_000) throw new Error("The fake RPC saw too many requests");
-    return intercept(requests.length - 1, request, init) ?? ok(rpcResult(chain, request.method, request.params));
+    const answer = () => rpcResult(chain, request.method, request.params);
+    return intercept(requests.length - 1, request, init, answer) ?? ok(answer());
   };
   try {
     const code = await main(["--json", "--rpc-url", RPC_URL, ...args], { manifest, fetchImpl });

@@ -34,8 +34,9 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      - name: Reconciler self-check
-        run: node scripts/reconcile-legacy.mjs --self-check
+      # Also checks the facts in the manifest that the reconciler relies on.
+      - name: Reconciler self-check (no network)
+        run: node scripts/reconcile-legacy.test.mjs
 
       - name: Reconcile immutable legacy deployment
         id: reconcile
