@@ -9,10 +9,11 @@ import {
   ANALYTICS_POOL_INTERFACE,
   LP_INTERFACE,
   NEW_SUB_POOL_INTERFACE,
-  keccak256,
   loadManifest,
   main,
 } from "./reconcile-legacy.mjs";
+
+const { id, keccak256 } = ethers.utils;
 
 export const RPC_URL = "https://rpc.invalid";
 export const EXPLORER_URL = "https://mainnet.vinuexplorer.org/api/v2";
@@ -88,7 +89,7 @@ export const hex = (value) => `0x${BigInt(value).toString(16)}`;
 const words = (...values) => `0x${values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("")}`;
 const selectors = new Map();
 export const selectorOf = (signature) => {
-  if (!selectors.has(signature)) selectors.set(signature, keccak256(Buffer.from(signature)).slice(0, 10));
+  if (!selectors.has(signature)) selectors.set(signature, id(signature).slice(0, 10));
   return selectors.get(signature);
 };
 export const same = (left, right) => left.toLowerCase() === right.toLowerCase();

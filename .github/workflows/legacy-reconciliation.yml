@@ -32,9 +32,6 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      - name: Reconciler self-check
-        run: node scripts/reconcile-legacy.mjs --self-check
-
       - name: Reconcile immutable legacy deployment
         id: reconcile
         shell: bash

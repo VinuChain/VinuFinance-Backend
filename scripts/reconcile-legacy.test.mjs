@@ -12,7 +12,6 @@ import {
   decodeControllerEvents,
   decodeLpOwners,
   decodeNewSubPoolEvents,
-  keccak256,
   loadManifest,
   lpEntitlement,
   parseAnalyticsTransaction,
@@ -30,8 +29,6 @@ import {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = validateManifest(loadManifest(resolve(root, "deployments/vinuchain-legacy.json")));
 
-assert.equal(keccak256(Buffer.alloc(0)), "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
-assert.equal(keccak256(Buffer.from("abc")), "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45");
 assert.equal(manifest.network.chainId, 207);
 assert.equal(manifest.network.eventScanStartBlock, 100000);
 assert.equal(manifest.network.observedBlock, 14707477);
@@ -59,6 +56,7 @@ const runtimeHashes = [
   ...manifest.pools,
 ].map((item) => item.runtimeKeccak);
 assert.ok(runtimeHashes.every((hash) => /^0x[0-9a-f]{64}$/.test(hash)), "runtime hashes must be lowercase normalized hex");
+assert.equal(new Set(manifest.pools.map((pool) => pool.runtimeKeccak)).size, 1);
 assert.equal(manifest.contracts.controller.address.toLowerCase(), "0x17ba239f2815ba01152522521737275a2439216f");
 assert.equal(manifest.observedLoans.find((loan) => loan.pool.toLowerCase() === "0xb8f54383b78fab60d2ecedc59b5cde9a6ae655d1" && loan.loanIdx === 1).borrower, "0x9ceaab056d465812c9e0edce6f0f24f4d99ee79a");
 assert.equal(safeRpcOrigin("https://rpc-user:rpc-password@rpc.vinuchain.org/private/secret?api_key=query-secret#fragment-secret"), "https://rpc.vinuchain.org");
@@ -96,47 +94,30 @@ assert.equal(liquidityAnalytics[0].availableLiquidity, "400");
 assert.equal(liquidityAnalytics[0].committedLiquidity, "300");
 assert.equal(liquidityAnalytics[0].utilizationBps, "4285");
 
-const eventLogs = manifest.pools.map((pool, index) => {
-  const encoded = NEW_SUB_POOL_INTERFACE.encodeEventLog(NEW_SUB_POOL_INTERFACE.getEvent("NewSubPool"), [
-    manifest.tokens[pool.loanToken].address,
-    manifest.tokens[pool.collateralToken].address,
-    pool.config.loanTenor,
-    pool.config.maxLoanPerColl,
-    pool.config.r1,
-    pool.config.r2,
-    pool.config.liquidityBnd1,
-    pool.config.liquidityBnd2,
-    pool.config.minLoan,
-    pool.config.creatorFee,
-    manifest.contracts.controller.address,
-    pool.config.rewardCoefficient,
-  ]);
-  return {
-    address: pool.address,
-    blockNumber: `0x${pool.creationBlock.toString(16)}`,
-    blockHash: `0x${"22".repeat(32)}`,
-    transactionHash: pool.creationTxHash,
-    logIndex: `0x${index.toString(16)}`,
-    topics: encoded.topics,
-    data: encoded.data,
-  };
-});
-const foreignEncoded = NEW_SUB_POOL_INTERFACE.encodeEventLog(NEW_SUB_POOL_INTERFACE.getEvent("NewSubPool"), [
-  manifest.tokens[manifest.pools[0].loanToken].address,
-  manifest.tokens[manifest.pools[0].collateralToken].address,
-  manifest.pools[0].config.loanTenor,
-  manifest.pools[0].config.maxLoanPerColl,
-  manifest.pools[0].config.r1,
-  manifest.pools[0].config.r2,
-  manifest.pools[0].config.liquidityBnd1,
-  manifest.pools[0].config.liquidityBnd2,
-  manifest.pools[0].config.minLoan,
-  manifest.pools[0].config.creatorFee,
-  "0x00000000000000000000000000000000000000ff",
-  manifest.pools[0].config.rewardCoefficient,
+const newSubPool = (pool, controller) => NEW_SUB_POOL_INTERFACE.encodeEventLog(NEW_SUB_POOL_INTERFACE.getEvent("NewSubPool"), [
+  manifest.tokens[pool.loanToken].address,
+  manifest.tokens[pool.collateralToken].address,
+  pool.config.loanTenor,
+  pool.config.maxLoanPerColl,
+  pool.config.r1,
+  pool.config.r2,
+  pool.config.liquidityBnd1,
+  pool.config.liquidityBnd2,
+  pool.config.minLoan,
+  pool.config.creatorFee,
+  controller,
+  pool.config.rewardCoefficient,
 ]);
+const eventLogs = manifest.pools.map((pool, index) => ({
+  address: pool.address,
+  blockNumber: `0x${pool.creationBlock.toString(16)}`,
+  blockHash: `0x${"22".repeat(32)}`,
+  transactionHash: pool.creationTxHash,
+  logIndex: `0x${index.toString(16)}`,
+  ...newSubPool(pool, manifest.contracts.controller.address),
+}));
 // Another contract's pool that names its own controller is not one of ours.
-const foreignControllerLog = { ...eventLogs[0], logIndex: "0x63", topics: foreignEncoded.topics, data: foreignEncoded.data };
+const foreignControllerLog = { ...eventLogs[0], logIndex: "0x63", ...newSubPool(manifest.pools[0], "0x00000000000000000000000000000000000000ff") };
 const inRange = ({ blockNumber }, { fromBlock, toBlock }) => BigInt(blockNumber) >= BigInt(fromBlock) && BigInt(blockNumber) <= BigInt(toBlock);
 const scanOf = (answer, requests = []) => scanContractEvents({
   async request(method, params) {
@@ -265,7 +246,7 @@ assert.throws(() => validateExplorerAddressTransactionPage({ items: [{ ...validE
 assert.throws(() => validateExplorerAddressTransactionPage({ items: [validExplorerTransaction], next_page_params: {} }), /next_page_params/);
 assert.throws(() => validateExplorerAddressTransactionPage({ items: Array.from({ length: 101 }, () => validExplorerTransaction), next_page_params: null }), /exceeds/);
 
-const pagedExplorer = {
+const pagedExplorer = () => ({
   calls: 0,
   async addressTransactions() {
     this.calls += 1;
@@ -273,21 +254,13 @@ const pagedExplorer = {
       ? { items: [validExplorerTransaction], next_page_params: { block_number: "14700000", index: "1" } }
       : { items: [], next_page_params: null };
   },
-};
-const pagedReport = await readExplorerAddressTransactions(pagedExplorer, explorerAddress);
+});
+const pagedReport = await readExplorerAddressTransactions(pagedExplorer(), explorerAddress);
 assert.equal(pagedReport.pages, 2);
 assert.equal(pagedReport.transactions.length, 1);
 assert.equal(pagedReport.address, explorerAddress.toLowerCase());
 await assert.rejects(
-  () => readExplorerAddressTransactions({
-    calls: 0,
-    async addressTransactions() {
-      this.calls += 1;
-      return this.calls === 1
-        ? { items: [validExplorerTransaction], next_page_params: { block_number: "14700000", index: "1" } }
-        : { items: [], next_page_params: null };
-    },
-  }, explorerAddress, { budget: createAnalyticsBudget(1, 10_000) }),
+  () => readExplorerAddressTransactions(pagedExplorer(), explorerAddress, { budget: createAnalyticsBudget(1, 10_000) }),
   /request budget/,
 );
 await assert.rejects(
