@@ -385,10 +385,10 @@ Checks if an account has claimed from a snapshot.
 
 ```solidity
 enum Action {
-    PAUSE,      // Pause a pool (stops borrowing)
+    PAUSE,      // Pause a pool (stops borrowing, deposits and reinvestment)
     UNPAUSE,    // Unpause a pool
-    WHITELIST,  // Enable pool for LP rewards
-    DEWHITELIST // Disable pool LP rewards
+    WHITELIST,  // Allow deposits, borrowing, reinvestment and LP rewards
+    DEWHITELIST // Stop them
 }
 ```
 

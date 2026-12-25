@@ -45,6 +45,7 @@ EmergencyWithdrawal provides a safety mechanism for users who cannot access thei
 - Funds are always transferred to the original user
 - Each pool requires separate approval
 - User can unapprove at any time
+- An approval works once: a successful withdrawal removes it
 
 ## Functions
 
@@ -123,8 +124,9 @@ exit's entitlement lookup scale with array length.
 - User must have LP shares in the pool
 
 **Effects:**
-1. Calls `pool.removeLiquidity()` for the user's currently removable shares
-2. Transfers received tokens to `_onBehalfOf` (not caller)
+1. Removes the escrow's approval and emits `Unapproved`
+2. Calls `pool.removeLiquidity()` for the user's currently removable shares
+3. Transfers received tokens to `_onBehalfOf` (not caller)
 
 **Reverts if:**
 - Caller not approved as escrow
@@ -173,7 +175,7 @@ event Unapproved(
 )
 ```
 
-Emitted when a user revokes escrow approval.
+Emitted when a user revokes escrow approval, or when a withdrawal uses it up.
 
 ---
 

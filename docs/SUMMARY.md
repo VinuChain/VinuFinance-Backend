@@ -35,6 +35,8 @@
 * [Deployment Overview](deployment/overview.md)
 * [Deploying to VinuChain](deployment/vinuchain.md)
 * [Creating Pools](deployment/creating-pools.md)
+* [Legacy VinuChain deployment](deployment/legacy-vinuchain.md)
+* [Legacy pool migration runbook](runbooks/legacy-pool-migration.md)
 
 ## Resources
 

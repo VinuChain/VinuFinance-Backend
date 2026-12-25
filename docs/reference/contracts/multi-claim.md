@@ -10,25 +10,9 @@ The BasePool's `claim()` function requires a consecutive settled prefix beginnin
 
 ## Use Case
 
-Consider an LP with settled loans 1-5 and 6-10:
-
-**Without MultiClaim:**
-```javascript
-// Two separate transactions
-await pool.claim(lp, [1, 2, 3, 4, 5], false, deadline);
-await pool.claim(lp, [6, 7, 8, 9, 10], false, deadline);
-```
-
-**With MultiClaim:**
-```javascript
-// Single transaction
-await multiClaim.claimMultiple(
-    poolAddress,
-    [[1, 2, 3], [4, 5, 6, 7, 8, 9, 10]],
-    [false, false],
-    deadline
-);
-```
+One `BasePool.claim()` call already takes up to 50 consecutive settled loans, but
+it applies a single reinvest choice to all of them. Use MultiClaim to reinvest
+some and withdraw others in one transaction. The limit is still 50 loans in total.
 
 ## Functions
 
@@ -57,8 +41,8 @@ Claims from multiple groups of loans in a single transaction.
 **Requirements:**
 - `_loanIdxs.length > 0`
 - `_loanIdxs.length == _isReinvested.length`
-- Each sub-array must be non-empty
 - Each sub-array must be non-empty and strictly consecutive
+- At most 50 loan indices across all groups
 - The first index of each later group must immediately follow the previous group's last index
 
 **Example:**
@@ -124,21 +108,6 @@ await pool.setApprovals(multiClaimAddress, 8);
 await pool.setApprovals(multiClaimAddress, 10);
 ```
 
-## Gas Considerations
-
-MultiClaim saves gas when splitting one consecutive claim prefix into groups:
-
-| Scenario | Without MultiClaim | With MultiClaim |
-|----------|-------------------|-----------------|
-| 2 groups | 2 transactions | 1 transaction |
-| 3 groups | 3 transactions | 1 transaction |
-| 5 groups | 5 transactions | 1 transaction |
-
-Savings increase with:
-- More claim groups
-- Higher base gas cost per transaction
-- Network congestion
-
 ## Error Messages
 
 | Error | Meaning |
@@ -146,7 +115,8 @@ Savings increase with:
 | `MultiClaim: Empty loan index array.` | `_loanIdxs` is empty |
 | `MultiClaim: Inconsistent lengths.` | Arrays have different lengths |
 | `MultiClaim: Empty loan index sub-array.` | A sub-array is empty |
-| `MultiClaim: Non-consecutive loan indices.` | A group has a gap from the previous group |
+| `MultiClaim: Claim batch too large.` | More than 50 loan indices in total |
+| `MultiClaim: Non-consecutive loan indices.` | There is a gap within a group or between groups |
 
 ## Related
 

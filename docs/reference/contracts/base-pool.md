@@ -274,7 +274,29 @@ await pool.setApprovals(helperContract, 10);
 function forceRewardUpdate(address _onBehalfOf) external
 ```
 
-Forces an update of reward tracking for an account.
+Forces an update of reward tracking for an account. The caller must be the
+account or hold its `FORCE_REWARD_UPDATE` approval.
+
+---
+
+### flushPendingRevenue
+
+```solidity
+function flushPendingRevenue(IERC20 _token, uint256 _maxAmount) external returns (uint256 flushedAmount)
+```
+
+Retries depositing protocol revenue that is still held by the pool because an
+earlier Controller deposit failed. Anyone may call it.
+
+---
+
+### retryPendingReward
+
+```solidity
+function retryPendingReward(address _account, uint256 _maxAmount) external returns (uint256 credited)
+```
+
+Retries crediting an LP reward that the Controller did not credit in full.
 
 ---
 
@@ -366,6 +388,46 @@ Public mapping storing loan information by loan index. Solidity auto-generates a
 
 ---
 
+### loanIdxToBorrower
+
+```solidity
+function loanIdxToBorrower(uint256 loanIdx) external view returns (address)
+```
+
+Returns the borrower of a loan.
+
+---
+
+### isApproved
+
+```solidity
+function isApproved(
+    address _ownerOrBeneficiary,
+    address _sender,
+    ApprovalTypes _approvalType
+) external view returns (bool _approved)
+```
+
+Returns whether an account has given the sender this approval.
+
+---
+
+### minLiquidity
+
+```solidity
+function minLiquidity() external view returns (uint256 _minLiquidity)
+```
+
+---
+
+### collTokenDecimals
+
+```solidity
+function collTokenDecimals() external view returns (uint256 _collTokenDecimals)
+```
+
+---
+
 ## Events
 
 | Event | Description |
@@ -378,6 +440,7 @@ Public mapping storing loan information by loan index. Solidity auto-generates a
 | `Claim` | Emitted when LP claims |
 | `Reinvest` | Emitted when claims are reinvested |
 | `ApprovalUpdate` | Emitted when approvals change |
+| `RewardDebtUpdated` | Emitted when an LP's uncredited reward changes |
 
 ## Error Messages
 

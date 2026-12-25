@@ -14,10 +14,10 @@ VinuFinance governance allows token holders to:
 
 | Action | Effect |
 |--------|--------|
-| `PAUSE` | Pause a pool's borrowing function |
-| `UNPAUSE` | Resume a paused pool's borrowing |
-| `WHITELIST` | Enable LP rewards for a pool |
-| `DEWHITELIST` | Disable LP rewards for a pool |
+| `PAUSE` | Stop borrowing, new deposits and claim reinvestment in a pool |
+| `UNPAUSE` | Resume them |
+| `WHITELIST` | Allow deposits, borrowing, claim reinvestment and LP rewards for a pool |
+| `DEWHITELIST` | Stop them; repayments, removals and plain claims still work |
 
 ## Staking (Depositing Vote Tokens)
 
@@ -37,7 +37,6 @@ controller.depositVoteToken(amount);
 
 1. **Voting Power** - Vote on proposals proportional to your stake
 2. **Revenue Sharing** - Earn share of protocol fees
-3. **LP Rewards** - Your balance is used for reward calculations
 
 ### Withdraw Tokens
 
@@ -49,7 +48,7 @@ controller.withdrawVoteToken(amount);
 
 ### Creating a Proposal
 
-Any staker can create a proposal:
+Anyone can create a proposal:
 
 ```solidity
 controller.createProposal(
@@ -60,7 +59,6 @@ controller.createProposal(
 ```
 
 **Requirements:**
-- Must have deposited vote tokens
 - Target must be a valid pool address
 - Deadline must be in the future
 
@@ -92,8 +90,8 @@ Proposals execute automatically when:
 2. **Deadline not passed** - Must execute before deadline
 3. **Not already executed** - Can only execute once
 
-**For WHITELIST/DEWHITELIST:**
-- Additional requirement: Veto holder must approve
+**For WHITELIST:**
+- The veto holder must also approve, unless that role has been given up
 
 ## Governance Flow
 
@@ -110,8 +108,8 @@ Proposals execute automatically when:
 │     └─► Votes accumulate toward threshold                       │
 │                                                                  │
 │  3. EXECUTE (automatic when threshold reached)                   │
-│     └─► For PAUSE/UNPAUSE: Executes immediately                 │
-│     └─► For WHITELIST/DEWHITELIST: Needs veto approval first    │
+│     └─► PAUSE/UNPAUSE/DEWHITELIST: executes immediately         │
+│     └─► WHITELIST: needs veto approval first                    │
 │                                                                  │
 │  4. EXPIRED (if deadline passes without threshold)               │
 │     └─► Proposal becomes inactive                               │
@@ -161,7 +159,7 @@ Revenue can be in multiple tokens:
 
 A special address (the "veto holder") has additional powers:
 
-- Must approve WHITELIST and DEWHITELIST proposals
+- Must approve WHITELIST proposals
 - Can transfer veto power to another address
 - Acts as a safety mechanism for reward distribution
 
@@ -274,36 +272,13 @@ Track governance activity via events:
 | `VetoPowerTransfer` | Veto holder changed |
 | `VetoHolderApproval` | Veto approved/rejected |
 
-## Best Practices
-
-### For Voters
-
-1. **Review proposals carefully** - Understand the impact before voting
-2. **Monitor deadlines** - Vote before proposals expire
-3. **Claim regularly** - Don't let revenue accumulate unclaimed
-4. **Stay informed** - Follow governance discussions
-
-### For Proposers
-
-1. **Build consensus** - Discuss proposals before creating
-2. **Set reasonable deadlines** - Give time for voting
-3. **Provide context** - Explain why the action is needed
-4. **Consider timing** - Avoid creating during low activity
-
-### For Stakers
-
-1. **Long-term mindset** - Governance rewards patience
-2. **Diversify claims** - Check all token types
-3. **Monitor protocol** - Stay engaged with developments
-4. **Participate actively** - Vote on important proposals
-
 ## Security Considerations
 
 ### Voting Power
 
 - Larger stakes = more influence
 - Whale addresses can significantly impact outcomes
-- Consider delegation mechanisms for smaller holders
+- There is no vote delegation
 
 ### Snapshot Gaming
 

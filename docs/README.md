@@ -1,6 +1,6 @@
 # Introduction
 
-VinuFinance is a decentralized lending protocol on VinuChain that enables **Zero Liquidation Loans** - a revolutionary approach to DeFi lending where borrowers are never liquidated.
+VinuFinance is a decentralized lending protocol on VinuChain that enables **Zero Liquidation Loans**: borrowers are never liquidated.
 
 ## What is VinuFinance?
 

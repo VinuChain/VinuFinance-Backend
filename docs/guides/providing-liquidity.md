@@ -23,7 +23,6 @@ LP Shares = ──────────────────────�
 Your shares entitle you to:
 - Proportional claims on loan repayments
 - Proportional claims on defaulted collateral
-- Voting weight for governance (if staked)
 
 ## Step-by-Step Guide
 
@@ -182,15 +181,7 @@ pool.setApprovals(
 );
 ```
 
-See [Approval Types](../reference/contracts/base-pool.md#approval-system) for all options.
-
-## Best Practices
-
-1. **Diversify** - Spread liquidity across multiple pools
-2. **Monitor Utilization** - Higher utilization = higher rates but less liquidity available
-3. **Regular Claims** - Claim settled loans regularly to compound returns
-4. **Check Collateral** - Understand what collateral you may receive on defaults
-5. **Use Referrals** - Help grow the protocol and potentially earn referral rewards
+See [Approval Types](../reference/contracts/base-pool.md#setapprovals) for all options.
 
 ## Example: Complete LP Flow
 
@@ -207,10 +198,9 @@ await pool.addLiquidity(myAddress, depositAmount, deadline, 0);
 
 // 4. Check claimable loans
 const lpInfo = await pool.getLpInfo(myAddress);
-const loanIdx = await pool.getPoolInfo().loanIdx;
 
-// 5. Claim returns
-const claimableLoans = [lpInfo.fromLoanIdx, lpInfo.fromLoanIdx + 1, ...];
+// 5. Claim returns: consecutive settled loans, starting at fromLoanIdx
+const claimableLoans = [lpInfo.fromLoanIdx, lpInfo.fromLoanIdx + 1];
 await pool.claim(myAddress, claimableLoans, false, deadline);
 
 // 6. Remove liquidity when done

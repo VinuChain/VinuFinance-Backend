@@ -135,10 +135,10 @@ event Reward(
 
 ```solidity
 enum Action {
-    PAUSE,       // Pause pool (stops borrowing)
+    PAUSE,       // Pause pool (stops borrowing, deposits and reinvestment)
     UNPAUSE,     // Unpause pool
-    WHITELIST,   // Enable pool for LP rewards
-    DEWHITELIST  // Disable pool LP rewards
+    WHITELIST,   // Allow deposits, borrowing, reinvestment and LP rewards
+    DEWHITELIST  // Stop them
 }
 ```
 
@@ -202,10 +202,22 @@ function requestTokenDistribution(
     uint128 _liquidity,
     uint32 _duration,
     uint96 _rewardCoefficient
-) external;
+) external returns (uint256 amount);
 ```
 
-Called by whitelisted pools to request LP reward distribution.
+Called by whitelisted pools to request LP reward distribution. Returns the
+amount credited.
+
+### requestTokenDistributionExact
+
+```solidity
+function requestTokenDistributionExact(
+    address _account,
+    uint256 _amount
+) external returns (uint256 amount);
+```
+
+Called by a pool to retry a reward that was not credited in full.
 
 ## Inheritance
 

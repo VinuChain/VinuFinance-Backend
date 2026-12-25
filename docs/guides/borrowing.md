@@ -4,7 +4,7 @@ This guide explains how to borrow from VinuFinance pools using the Zero Liquidat
 
 ## Overview
 
-VinuFinance offers **Zero Liquidation Loans** - a revolutionary approach to DeFi lending:
+VinuFinance offers **Zero Liquidation Loans**:
 
 - **No Liquidations** - Your position is never forcibly liquidated
 - **Fixed Terms** - Know exactly what you'll repay upfront
@@ -40,11 +40,9 @@ Each pool determines:
 
 ### Loan Calculation
 
-```
-                         Collateral Amount
-Loan Amount = ──────────────────────────────────────────
-              Collateral Required Per Loan Unit
-```
+The loan depends on the pledge after the protocol fee, `maxLoanPerColl` and the
+pool's available liquidity. See
+[Loan Calculation](../overview/concepts.md#loan-calculation) for the formula.
 
 The repayment amount includes interest calculated at the time of borrowing.
 
@@ -271,9 +269,9 @@ All fees are known upfront before you borrow.
 ## Paused Pools
 
 If a pool is paused by governance:
-- **Borrowing is disabled**
+- **Borrowing, new deposits and claim reinvestment are disabled**
 - Existing loans can still be repaid
-- LPs can still claim and remove liquidity
+- LPs can still remove liquidity and claim without reinvesting
 
 Check pool status before attempting to borrow.
 

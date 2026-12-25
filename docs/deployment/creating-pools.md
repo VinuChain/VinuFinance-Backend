@@ -143,12 +143,6 @@ the legacy name, it is not paid to the pool creator or a treasury; use
 
 The minimum liquidity ensures LP shares can be minted based on 1/1000th discretization.
 
-**Example:**
-```javascript
-// 1% protocol fee (legacy creatorFee identifier)
-const creatorFee = BASE.mul(1).div(100);
-```
-
 ### Governance Parameters
 
 | Parameter | Type | Description |
@@ -236,76 +230,18 @@ the Controller's internal `keccak256(type(BasePool).creationCode)`. It then
 checks the deployed pool's Controller binding and records it in `poolRegistered`;
 only registered pools can be whitelisted.
 
-## Pool Templates
-
-### Conservative Stablecoin Pool
-
-Low risk, lower returns:
-
-```javascript
-{
-    loanTenor: 2592000,          // 30 days
-    maxLoanPerColl: 0.3,         // 30% effective LTV
-    r1: 0.08,                    // 8% (rate at low liquidity; must exceed r2)
-    r2: 0.01,                    // 1% (minimum rate)
-    liquidityBnd1: 100000,       // 100k
-    liquidityBnd2: 500000,       // 500k
-    minLoan: 1000,               // 1000 USDT
-    creatorFee: 0.005            // 0.5% protocol fee
-}
-```
-
-### Standard Pool
-
-Balanced risk/reward:
-
-```javascript
-{
-    loanTenor: 2592000,          // 30 days
-    maxLoanPerColl: 0.5,         // 50% effective LTV
-    r1: 0.15,                    // 15% (rate at low liquidity; must exceed r2)
-    r2: 0.02,                    // 2% (minimum rate)
-    liquidityBnd1: 10000,        // 10k
-    liquidityBnd2: 100000,       // 100k
-    minLoan: 100,                // 100 USDT
-    creatorFee: 0.01             // 1% protocol fee
-}
-```
-
-### Aggressive Short-Term Pool
-
-Higher risk, higher returns:
-
-```javascript
-{
-    loanTenor: 604800,           // 7 days
-    maxLoanPerColl: 0.7,         // 70% effective LTV
-    r1: 0.30,                    // 30% (rate at low liquidity; must exceed r2)
-    r2: 0.05,                    // 5% (minimum rate)
-    liquidityBnd1: 5000,         // 5k
-    liquidityBnd2: 25000,        // 25k
-    minLoan: 50,                 // 50 USDT
-    creatorFee: 0.02             // 2% protocol fee
-}
-```
-
 ## Parameter Validation
 
 ### Automatic Checks
 
-The contract validates:
+The [`BasePool` constructor](../../contracts/BasePool.sol) rejects invalid
+parameters. The checks most likely to matter when choosing values:
 
-```solidity
-require(_loanTenor >= MIN_TENOR, "Loam tenor must be at least MIN_TENOR.");
-// rate params: r1 must be strictly greater than r2, and r2 must be non-zero
-if (_rs[0] <= _rs[1] || _rs[1] == 0) revert("Invalid rate parameters.");
-if (_liquidityBnds[1] <= _liquidityBnds[0] || _liquidityBnds[0] == 0) revert("Invalid liquidity bounds");
-// peak low-liquidity rate must keep the minimum repayment within uint128
-uint256 maxRate = ((type(uint128).max - _minLoan + 1) * BASE - 1) / _minLoan;
-require(_rs[0] <= maxRate / _liquidityBnds[0], "Rate parameters too large.");
-require(_minLiquidity >= 1000, "Min liquidity must be at least 1000.");
-require(_creatorFee <= MAX_FEE, "Creator fee too high.");
-```
+- the loan tenor is at least `MIN_TENOR` (1 day);
+- `r1 > r2 > 0` and `liquidityBnd2 > liquidityBnd1 > 0`;
+- the low-liquidity peak rate keeps the minimum repayment within `uint128`;
+- `minLiquidity` is at least 1000 and `creatorFee` is at most `MAX_FEE`;
+- `_collTokenDecimals` matches the collateral token's `decimals()`.
 
 ### Manual Verification
 
@@ -380,7 +316,7 @@ const poolBTC = await deployPool({
     ...baseConfig,
     tokens: [usdtAddress, wbtcAddress],   // [loanCcyToken, collCcyToken]
     collTokenDecimals: 8,                 // WBTC has 8 decimals
-    maxLoanPerColl: ethers.utils.parseUnits("30000", 18)  // higher loan per BTC unit
+    maxLoanPerColl: ethers.utils.parseUnits("30000", 6)  // 30,000 USDT per WBTC, in USDT's 6 decimals
 });
 ```
 

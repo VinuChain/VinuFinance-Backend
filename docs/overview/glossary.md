@@ -105,7 +105,7 @@ A helper contract allowing LPs to batch one global consecutive loan prefix in a 
 ## P
 
 ### Pausable
-Pools can be paused by the Controller (via governance), which prevents new borrowing but allows other operations.
+Pools can be paused by the Controller (via governance), which stops new borrowing, deposits and claim reinvestment. Repayments, removals and plain claims still work.
 
 ### Pool
 An instance of BasePool with specific loan currency, collateral currency, and rate parameters.
@@ -150,7 +150,7 @@ An array tracking an LP's share balance at different points in time for accurate
 A Controller snapshot recording total vote token supply and collected revenue for distribution.
 
 ### Total Liquidity
-The sum of all deposits in a pool (including amounts lent out but expected back from repayments).
+The loan currency currently in the pool. Borrowing lowers it by the loan amount.
 
 ### Total LP Shares
 The sum of all LP shares across all liquidity providers in a pool.
@@ -169,7 +169,7 @@ The number of votes a user can cast, equal to their staked vote token balance.
 ## W
 
 ### Whitelist
-A pool must be whitelisted by the Controller to distribute LP rewards. Requires governance vote and veto holder approval.
+A pool must be whitelisted by the Controller to accept deposits, lend, reinvest claims and distribute LP rewards. Requires governance vote and veto holder approval.
 
 ### WVC
 Wrapped VinuChain - The wrapped version of VinuChain's native token (VC).
@@ -177,4 +177,4 @@ Wrapped VinuChain - The wrapped version of VinuChain's native token (VC).
 ## Z
 
 ### Zero Liquidation Loan
-VinuFinance's core innovation - loans that cannot be liquidated. Borrowers either repay or forfeit collateral.
+A loan that cannot be liquidated. Borrowers either repay or forfeit collateral.

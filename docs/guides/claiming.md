@@ -260,32 +260,6 @@ Rewards are calculated as:
 Reward = Liquidity × Duration × RewardCoefficient / ScalingFactor
 ```
 
-## Best Practices
-
-### Claim Regularly
-
-- Don't let claimable loans accumulate excessively
-- Regular claims help track your returns
-- Reinvest to compound gains
-
-### Batch Claims
-
-- Claim multiple loans at once to save gas
-- Use MultiClaim for multiple pools
-- Optimal batch size: 10-50 loans
-
-### Monitor Defaults
-
-- Track which loans defaulted
-- Understand the collateral you'll receive
-- Consider selling collateral based on market conditions
-
-### Update Share Pointer
-
-Your `currSharePtr` tracks claim progress. If it gets stale:
-- Claims become gas-inefficient
-- Call `forceRewardUpdate` or make any LP action to update
-
 ## Example: Complete Claim Flow
 
 ```javascript
@@ -333,25 +307,23 @@ for (let i = 0; i < claimableLoans.length; i += batchSize) {
 
 ## Troubleshooting
 
-### "Loan not settled"
+### "Cannot claim with unsettled loan."
 
-The loan hasn't expired and wasn't repaid yet. Wait for expiry.
+A loan in the batch hasn't expired and wasn't repaid yet. End the batch before it.
 
 ### "Nothing to claim"
 
 - You may have already claimed from these loans
 - Check your `fromLoanIdx` - you can only claim from loans after that
 
-### "Invalid loan index"
+### "Invalid claim batch." or "Invalid claim range."
 
-The loan index is either:
-- Before your `fromLoanIdx`
-- Greater than the current loan count
-- Already claimed
+The batch is empty or has more than 50 loans, doesn't start at your
+`fromLoanIdx`, or runs past the current loan count.
 
 ### Gas too high
 
-Reduce batch size or use MultiClaim for multiple pools.
+Claim fewer loans per call.
 
 ## Related
 

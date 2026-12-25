@@ -57,7 +57,7 @@ Interest rates are calculated at borrow time based on pool utilization. Higher u
 
 ### What if the pool is paused?
 
-If paused, you cannot take new loans, but you can still repay existing loans to reclaim collateral.
+You cannot take new loans, deposit or reinvest claims. You can still repay loans, remove liquidity and claim without reinvesting.
 
 ## For Liquidity Providers
 
@@ -108,7 +108,7 @@ Reinvesting (`_isReinvested = true`) compounds your returns by automatically add
 ### What can governance control?
 
 - **PAUSE/UNPAUSE** - Emergency stop for pools
-- **WHITELIST/DEWHITELIST** - Enable/disable LP rewards for pools
+- **WHITELIST/DEWHITELIST** - Allow or stop deposits, borrowing, claim reinvestment and LP rewards for pools
 
 ### How do I earn protocol revenue?
 
@@ -116,7 +116,7 @@ Deposit governance tokens and claim your share of accumulated fees via `claimTok
 
 ### What is the veto holder?
 
-A special address that must approve WHITELIST/DEWHITELIST proposals. This provides an extra safety layer for reward distribution.
+A special address that must approve WHITELIST proposals. This provides an extra safety layer for reward distribution.
 
 ## Technical
 
@@ -130,16 +130,6 @@ Any ERC20 token can be used for loan currency or collateral. However, tokens sho
 - Standard ERC20 (no fee-on-transfer, rebasing, etc.)
 - Have sufficient liquidity for price discovery
 - Be verified and trusted
-
-### What are the gas costs?
-
-| Operation | Approximate Gas |
-|-----------|-----------------|
-| Add Liquidity | ~200,000 |
-| Remove Liquidity | ~150,000 |
-| Borrow | ~250,000 |
-| Repay | ~150,000 |
-| Claim (per loan) | ~50,000 |
 
 ### Is there a frontend?
 
@@ -165,13 +155,9 @@ The pool doesn't have enough liquidity for your loan request. Try:
 
 You're trying to call a controller-only function. Only the Controller contract can pause/unpause pools.
 
-### "Deadline passed"
+### "Past deadline."
 
 Your transaction deadline has expired. Submit a new transaction with a future deadline.
-
-### "Loan tenor too small"
-
-The pool's loan duration is below the minimum (86,400 seconds = 1 day).
 
 ### "Too early to remove"
 
@@ -195,7 +181,6 @@ Either:
 
 ### Where can I get support?
 
-- **Documentation**: You're reading it!
 - **Discord**: Join the VinuFinance community
 - **Twitter**: @VinuFinance
 - **GitHub**: Report issues on the repository

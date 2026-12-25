@@ -10,7 +10,7 @@ Unlike traditional DeFi lending protocols (Aave, Compound), VinuFinance implemen
 |---------------------|-------------|
 | Variable loan terms | Fixed loan tenor |
 | Can be liquidated if collateral falls | Never liquidated |
-| Must monitor health factor | Set and forget |
+| Must monitor health factor | Must repay before expiry |
 | Partial liquidations possible | Binary outcome: repay or forfeit |
 
 ### How It Works
@@ -163,7 +163,7 @@ VinuFinance supports **delegated operations** via approvals:
 | `REPAY` | Repay loans on behalf of borrower |
 | `ADD_LIQUIDITY` | Add liquidity on behalf of LP |
 | `REMOVE_LIQUIDITY` | Remove liquidity on behalf of LP |
-| `CLAIM` | Claim rewards on behalf of LP |
+| `CLAIM` | Claim loan repayments and collateral on behalf of LP |
 | `FORCE_REWARD_UPDATE` | Update reward state |
 
 Approvals are set via packed bitmasks for gas efficiency.
