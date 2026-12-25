@@ -1,0 +1,14 @@
+# Keeps the SHA-pinned GitHub Actions current. One grouped pull request a week,
+# so updates start a single CI run. npm packages are not covered here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "10:00"
+      timezone: Australia/Sydney
+    groups:
+      github-actions:
+        patterns: ["*"]
