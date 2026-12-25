@@ -2,27 +2,33 @@
 
 CI audits the runtime dependency graph and the complete Hardhat/Foundry
 toolchain separately. `scripts/audit_gate.js` rejects every critical or high
-advisory, including a summary whose advisory records are incomplete. Lower
-severities remain visible in the emitted report.
+advisory, including a summary whose advisory records are incomplete, and any
+audit that covered no dependencies. Lower severities are listed in the emitted
+report.
 
 As of 2026-12-25 the full-graph run reports 9 low, 13 moderate, 0 high and 0
 critical findings. The production graph reports only the `elliptic` findings.
-Refresh this section from CI, because registry advisories can change
-independently of this repository.
+To refresh this section:
 
-| Package | Findings | Reached through | Patched release |
+1. Take the counts, advisories and patched releases from `summary` and
+   `lowerSeverity` in the "Audit full dependency graph" step of the
+   `dependency-audit` CI job.
+2. Take the dependents from `yarn why <package>` after an install. `yarn audit`
+   lists only some of the paths. For example, it omits `hardhat-gas-reporter`.
+
+| Package | Findings | Affected version: needed by | Patched release |
 | --- | --- | --- | --- |
-| `elliptic` | 9 low (GHSA-848j-6mx2-7j84) | `ethers>@ethersproject/signing-key` and other `@ethersproject` paths | none |
-| `minimatch` | 8 moderate (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) | `mocha`, directly and through `glob` | 11.0.8 |
-| `glob` | 2 moderate (GHSA-3g3m-2fjr-6pw4) | `mocha` | 13.0.7 |
-| `semver` | 3 moderate (GHSA-rfgr-cjwv-66j6) | `solidity-coverage`, `hardhat>solc`, `hardhat-verify` | 5.7.3, 6.3.2, 7.8.6 |
+| `elliptic` | 9 low (GHSA-848j-6mx2-7j84) | 6.6.1: `@ethersproject/signing-key` (production, through `ethers`), `secp256k1` (dev only) | none |
+| `minimatch` | 8 moderate (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) | 9.0.9: `mocha`, `glob` 10.5.0 | 11.0.8 |
+| `glob` | 2 moderate (GHSA-3g3m-2fjr-6pw4) | 10.5.0: `mocha` (directly and through `hardhat`), `hardhat-gas-reporter` | 13.0.7 |
+| `semver` | 3 moderate (GHSA-rfgr-cjwv-66j6) | 5.7.2: `hardhat>solc`; 6.3.1: `hardhat`, `@nomicfoundation/hardhat-verify`; 7.5.2: `solidity-coverage` | 5.7.3, 6.3.2, 7.8.6 |
 
 `elliptic`'s advisory concerns a risky primitive implementation in signing. The
 repository's runtime only reads chain state over HTTP RPC and signs through the
 operator's own wallet, never with attacker-supplied inputs.
 
 `minimatch`, `glob` and `semver` are absent from the production graph. The
-development tools give them only trusted test globs and version ranges, never
+development tools give them only trusted globs and version ranges, never
 user input. They are reported, not suppressed. Moving them to patched releases
 is tracked in
 [#25](https://github.com/VinuChain/VinuFinance-Backend/issues/25).

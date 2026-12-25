@@ -5,8 +5,8 @@
  *
  * Yarn 1 exits non-zero when advisories are present, so CI captures its JSONL
  * output in the runner's private temporary directory and invokes this script.
- * The gate rejects every critical or high advisory. Lower severities remain
- * visible in the emitted report and are not hidden.
+ * The gate rejects every critical or high advisory, and any audit that covered no
+ * dependencies. Lower severities are listed in the emitted report, not hidden.
  */
 
 const fs = require("fs");
@@ -36,13 +36,41 @@ function readAuditJsonl(file) {
 function advisoryRecords(records) {
   return records
     .filter((record) => record.type === "auditAdvisory")
-    .map((record) => record.data.advisory)
-    .filter(Boolean);
+    .map((record) => {
+      if (!record.data || !record.data.advisory) throw new Error("auditAdvisory record has no advisory");
+      return record.data.advisory;
+    });
+}
+
+function advisoryPaths(advisory) {
+  return (advisory.findings || []).flatMap((finding) => finding.paths || []);
+}
+
+// Yarn emits one record per path, so group them by advisory and vulnerable range.
+function lowerSeverityFindings(advisories) {
+  const groups = new Map();
+  for (const advisory of advisories) {
+    const key = `${advisory.github_advisory_id} ${advisory.module_name} ${advisory.vulnerable_versions}`;
+    const group = groups.get(key) || {
+      module: advisory.module_name,
+      severity: advisory.severity,
+      advisory: advisory.github_advisory_id,
+      patched: advisory.patched_versions,
+      findings: 0,
+      paths: new Set(),
+    };
+    group.findings += 1;
+    advisoryPaths(advisory).forEach((path) => group.paths.add(path));
+    groups.set(key, group);
+  }
+  return [...groups.values()].map((group) => ({ ...group, paths: [...group.paths] }));
 }
 
 let records;
+let advisories;
 try {
   records = readAuditJsonl(inputFile);
+  advisories = advisoryRecords(records);
 } catch (error) {
   console.error(`[audit-gate] ${error.message}`);
   process.exit(1);
@@ -66,13 +94,19 @@ if (
   process.exit(1);
 }
 
-const advisories = advisoryRecords(records);
+const { totalDependencies } = summaryRecord.data;
+if (!Number.isInteger(totalDependencies) || totalDependencies <= 0) {
+  console.error("[audit-gate] auditSummary covers no dependencies; check the audited dependency groups");
+  process.exit(1);
+}
+
 const critical = advisories.filter((advisory) => advisory.severity === "critical");
 const high = advisories.filter((advisory) => advisory.severity === "high");
+const lower = advisories.filter((advisory) => !["critical", "high"].includes(advisory.severity));
 const unapprovedHigh = [];
 
 for (const advisory of high) {
-  const paths = (advisory.findings || []).flatMap((finding) => finding.paths || []);
+  const paths = advisoryPaths(advisory);
   if (paths.length === 0) {
     unapprovedHigh.push({ module: advisory.module_name, patched: advisory.patched_versions, paths: [], reason: "advisory has no dependency path to review" });
     continue;
@@ -98,6 +132,7 @@ const result = {
   approvedHigh: [],
   critical: critical.map((advisory) => ({ module: advisory.module_name, patched: advisory.patched_versions })),
   unapprovedHigh,
+  lowerSeverity: lowerSeverityFindings(lower),
 };
 
 console.log(JSON.stringify(result, null, 2));
