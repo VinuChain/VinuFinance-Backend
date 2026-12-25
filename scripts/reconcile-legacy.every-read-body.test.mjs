@@ -1,7 +1,7 @@
 // An HTTP 200 answer without a usable result, at every read.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LATER_TX, OWNER, PENDING_TX, isExit, json, ok, reconcile, testEveryRead, virtualTime } from "./reconcile-legacy.fake.mjs";
+import { FAILED_TX, LATER_TX, OWNER, PENDING_TX, isExit, json, ok, reconcile, testEveryRead, virtualTime } from "./reconcile-legacy.fake.mjs";
 
 testEveryRead({
   "body {}": [() => json({}), /returned an invalid answer/],
@@ -14,8 +14,9 @@ testEveryRead({
 }, {
   // No receipt for a transaction that the Explorer lists: an error, unless the
   // Explorer itself places the transaction after the pinned block.
-  "result null": [5, ({ method, params }) => method === "eth_getTransactionReceipt"
-    && ([LATER_TX, PENDING_TX].includes(params[0]) ? ["AVAILABLE", 2, []] : ["UNAVAILABLE", 1, ["ANALYTICS_UNAVAILABLE"]])],
+  "result null": [4, ({ method, params }) => method === "eth_getTransactionReceipt"
+    && ([LATER_TX, PENDING_TX].includes(params[0]) ? ["AVAILABLE", 2, []]
+      : params[0] === FAILED_TX ? ["AVAILABLE", 1, ["ANALYTICS_INVENTORY_UNAVAILABLE"]] : ["UNAVAILABLE", 1, ["ANALYTICS_UNAVAILABLE"]])],
 });
 
 // "0x" is a real answer for a call that returns nothing and for an address

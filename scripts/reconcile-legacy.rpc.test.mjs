@@ -8,9 +8,7 @@ import { test } from "node:test";
 import timers from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
-  BORROW_TRACE,
   BORROW_TX,
-  DEPOSIT_TX,
   EXPLORER_URL,
   FAILED_TX,
   FEE,
@@ -20,7 +18,7 @@ import {
   OWNER,
   PENDING_TX,
   RPC_URL,
-  borrowReceipt,
+  assertReadsAtHead,
   controller,
   editedExplorer,
   errorCodes,
@@ -39,13 +37,14 @@ import {
   same,
   selectorOf,
   status,
+  transferLog,
   virtualTime,
+  wvc,
 } from "./reconcile-legacy.fake.mjs";
 import {
   ExplorerClient,
   RpcClient,
   createAnalyticsBudget,
-  keccak256,
   oneLine,
   retryAfterMs,
   simulateLpExit,
@@ -186,9 +185,13 @@ test("a request that never ends is stopped by its timeout", async () => {
 });
 
 test("only listed read methods can be called", async (t) => {
-  const { rpc, calls } = client(virtualTime(t), [() => ok("0x1")]);
-  await assert.rejects(rpc.request("eth_sendRawTransaction", ["0x"]), /not on the list of reads/);
-  assert.equal(calls.length, 0);
+  const clock = virtualTime(t);
+  for (const method of ["eth_sendRawTransaction", "trace_transaction"]) {
+    // A client of its own, because after one failure every request is refused.
+    const { rpc, calls } = client(clock, [() => ok("0x1")]);
+    await assert.rejects(rpc.request(method, ["0x"]), new RegExp(`${method} is not on the list of reads`));
+    assert.equal(calls.length, 0);
+  }
 });
 
 test("the Explorer is retried after 1, 2 and 4 seconds for HTTP 429, 5xx and timeouts", async (t) => {
@@ -205,7 +208,7 @@ test("the Explorer is retried after 1, 2 and 4 seconds for HTTP 429, 5xx and tim
   };
   assert.deepEqual(await run([() => limited(), () => status(503), () => status(500), () => json(page)]), { result: page, calls: 4, waits: [1_000, 2_000, 4_000], stats: { requests: 4, retries: 3, waitedMs: 7_000 } });
   const failed = await run([() => limited()]);
-  assert.equal(failed.result, "Explorer HTTP 429, after 4 attempt(s)");
+  assert.equal(failed.result, "Explorer HTTP 429, after 4 attempts");
   assert.equal(failed.calls, 4);
   assert.deepEqual((await run([() => limited("20"), () => json(page)])).waits, [20_000]);
   assert.deepEqual(await run([() => limited("31")]), { result: "Explorer HTTP 429, and the requested wait is over 30000ms", calls: 1, waits: [], stats: { requests: 1, retries: 0, waitedMs: 0 } });
@@ -231,13 +234,6 @@ test("remote text is printed on one line and cannot be a workflow command", () =
   assert.equal(oneLine("x".repeat(9_999)).length, 500);
 });
 
-// A report must describe one block, so every read of state names it.
-function assertReadsAtHead(requests) {
-  const reads = requests.filter(({ method }) => ["eth_call", "eth_getCode"].includes(method));
-  assert.ok(reads.length > 100);
-  for (const { method, params } of reads) assert.equal(params[1], hex(HEAD), `${method} ${JSON.stringify(params[0])}`);
-}
-
 test("a complete run passes and only reads", async (t) => {
   virtualTime(t);
   const { code, error, report, requests, stderr } = await reconcile(t);
@@ -250,9 +246,8 @@ test("a complete run passes and only reads", async (t) => {
   assert.equal(report.pools[0].loans.scanned, 1);
   assert.deepEqual(report.analytics.loans.borrowRecords.map((item) => [item.transactionHash, item.fee]), [[BORROW_TX, String(FEE)]]);
   assert.equal(report.analytics.inventory.totalTransactions, 13, "the later and the pending transaction are left out");
-  assert.deepEqual([...new Set(requests.map((request) => request.method))].sort(), ["eth_blockNumber", "eth_call", "eth_chainId", "eth_getBlockByNumber", "eth_getCode", "eth_getLogs", "eth_getTransactionReceipt", "trace_transaction"]);
-  assert.equal(requests.filter((request) => request.method === "eth_getTransactionReceipt").length, 5, "no extra receipts without unknown revenue");
-  assert.deepEqual(stderr, [`reconcile-legacy: RPC requests ${requests.length}, HTTP 429 answers 0, JSON-RPC rate limits 0, retries 0, total wait 0.0s; Explorer requests 14, retries 0, total wait 0.0s`]);
+  assert.deepEqual([...new Set(requests.map((request) => request.method))].sort(), ["eth_blockNumber", "eth_call", "eth_chainId", "eth_getBlockByNumber", "eth_getCode", "eth_getLogs", "eth_getTransactionReceipt"]);
+  assert.deepEqual(stderr, [`reconcile-legacy: RPC requests ${requests.length}, HTTP 429 answers 0, JSON-RPC rate limits 0, retries 0, total wait 0.0s; Explorer requests 12, retries 0, total wait 0.0s`]);
 });
 
 test("rate limits that end do not change the report, and the counts show them", async (t) => {
@@ -280,14 +275,10 @@ test("RPC waits do not use up the 120-second analytics budget, and Explorer wait
   assert.equal(rpcWaits.code, 2);
   assert.match(rpcWaits.stderr[0], /total wait 200\.0s; Explorer/);
 
-  const slowTransfers = await reconcile(t, { explorer: (url) => (url.includes(`${BORROW_TX}/token-transfers`) ? limited("30") : explorerPage(url)), intercept: (_index, { method, params }) => (method === "trace_transaction" && params[0] === BORROW_TX ? ok(BORROW_TRACE) : undefined) });
-  assert.equal(slowTransfers.code, 2, "the trace replaces the transfers at once");
-  assert.match(slowTransfers.stderr[0], /Explorer requests 14, retries 0, total wait 0\.0s$/);
-
   const seen = new Set();
   const explorerWaits = await reconcile(t, { explorer: (url) => (seen.has(url) ? explorerPage(url) : (seen.add(url), limited("30"))) });
   assert.equal(explorerWaits.code, 1);
-  assert.match(explorerWaits.report.analytics.reason, /budget exceeded 120000ms/);
+  assert.match(explorerWaits.report.analytics.inventory.reason, /budget exceeded 120000ms/);
   assert.match(explorerWaits.stderr[1], /total wait 90\.0s$/, "a wait that would pass the limit is not started");
 });
 
@@ -299,6 +290,11 @@ test("the reward supply is derived only for a missing trie node", async (t) => {
   const empty = await at(() => ok("0x"));
   assert.equal(empty.code, 1);
   assert.deepEqual(errorCodes(empty), ["ANALYTICS_UNAVAILABLE"]);
+  // The derived zero needs a proof: nothing was received that could be a reward supply.
+  const chain = ({ logs }) => ({ logs: [...logs, transferLog(wvc, OWNER, controller.address, 9n, HASH)], balance: { [wvc]: 14n } });
+  const unknown = await reconcile(t, { chain, intercept: (_index, request) => (isReward(request) ? rpcError(-32000, "missing trie node") : undefined) });
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.report.analytics.reason, /^rewardSupply\(\) is unavailable, and the Controller received vote tokens/);
 });
 
 test("every EVM failure of go-vinu is a reverted exit", async (t) => {
@@ -345,7 +341,7 @@ test("the receipt decides about every transaction that the Explorer does not cal
   for (const result of RAW) {
     const run = await reconcile(t, { explorer: listedAs(BORROW_TX, { result }) });
     assert.equal(run.code, 1, result);
-    assert.match(run.report.analytics.reason, new RegExp(`lists transaction ${BORROW_TX} as "${result}" in block ${HEAD - 1}, but its receipt has status 0x1 in block ${HEAD - 1}`));
+    assert.match(run.report.analytics.inventory.reason, new RegExp(`lists transaction ${BORROW_TX} as "${result}" in block ${HEAD - 1}, but its receipt has status 0x1 in block ${HEAD - 1}`));
   }
   // Without a block and without a receipt, it is not part of the report.
   for (const result of ["pending", "dropped/replaced", "success"]) assert.equal((await reconcile(t, { explorer: listedAs(PENDING_TX, { result }) })).code, 2);
@@ -358,7 +354,7 @@ test("the receipt decides about every transaction that the Explorer does not cal
   for (const [hash, block, status, code] of cases) {
     const run = await reconcile(t, receiptOf(hash, block, status));
     assert.equal(run.code, code, `${hash} ${block} ${status}`);
-    assert.deepEqual(errorCodes(run), code === 1 ? ["ANALYTICS_UNAVAILABLE"] : []);
+    assert.deepEqual(errorCodes(run), code === 1 ? ["ANALYTICS_INVENTORY_UNAVAILABLE"] : []);
   }
 });
 
@@ -368,10 +364,10 @@ test("a run fails when the Explorer has not indexed the block of the report", as
   const reason = async (respond) => {
     const run = await at(respond);
     assert.equal(run.code, 1);
-    assert.deepEqual(errorCodes(run), ["ANALYTICS_UNAVAILABLE"]);
-    return run.report.analytics.reason;
+    assert.deepEqual(errorCodes(run), ["ANALYTICS_INVENTORY_UNAVAILABLE"]);
+    return run.report.analytics.inventory.reason;
   };
-  assert.equal(await reason(() => status(404)), `Explorer block ${HEAD} could not be read: Explorer HTTP 404, after 4 attempt(s)`);
+  assert.equal(await reason(() => status(404)), `Explorer block ${HEAD} could not be read: Explorer HTTP 404, after 4 attempts`);
   for (const body of [{ height: HEAD, hash: `0x${"22".repeat(32)}` }, { height: HEAD - 1, hash: HASH }, {}, null]) {
     assert.equal(await reason(() => json(body)), `Explorer block ${HEAD} does not match RPC block ${HASH}`);
   }
@@ -381,110 +377,47 @@ test("a run fails when the Explorer has not indexed the block of the report", as
   assert.deepEqual(clock.waits.slice(0, 2), [1_000, 2_000]);
 });
 
-test("a run fails when the Explorer misses a borrow, a deposit or a whole address", async (t) => {
+test("a run fails when the Explorer lists nothing for an address", async (t) => {
   virtualTime(t);
-  const without = (hash) => editedExplorer((items) => items.filter((item) => item.hash !== hash));
-  const borrow = await reconcile(t, { explorer: without(BORROW_TX) });
-  assert.equal(borrow.code, 1);
-  assert.deepEqual(errorCodes(borrow), ["ANALYTICS_BORROW_RECORDS_MISMATCH", "ANALYTICS_UNAVAILABLE"]);
-  assert.match(borrow.stderr[0], /expected loans 1, got loans none$/);
-  // The borrow of another loan does not make up for it.
-  const otherLoan = await reconcile(t, { intercept: (_index, { method, params }) => (method === "eth_getTransactionReceipt" && params[0] === BORROW_TX ? ok(borrowReceipt(2)) : undefined) });
-  assert.match(otherLoan.stderr[0], /expected loans 1, got loans 2$/);
-
-  // Another transaction keeps the Controller's list from being empty.
-  const deposit = await reconcile(t, { explorer: editedExplorer((items) => items.map((item) => (item.hash === DEPOSIT_TX ? { ...item, raw_input: "0x" } : item))) });
-  assert.equal(deposit.code, 1);
-  assert.deepEqual(errorCodes(deposit), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
-
   for (const address of [controller.address, lpPool.address, manifest.pools[9].address]) {
     const empty = await reconcile(t, { explorer: editedExplorer((items, url) => (url.includes(address) ? [] : items)) });
     assert.equal(empty.code, 1);
-    assert.equal(empty.report.analytics.reason, `Explorer lists no transactions for ${address}`);
+    assert.equal(empty.report.analytics.inventory.reason, `Explorer lists no transactions for ${address}`);
   }
 });
 
-test("what a pool without shares sends to the Controller is known revenue", async (t) => {
-  virtualTime(t);
-  const pool = manifest.pools.find((item) => item !== lpPool && item.loanToken === "wvc");
-  const token = manifest.tokens.wvc.address;
-  const ADD_TX = `0x${"d6".repeat(32)}`;
-  const topic = (address) => `0x${address.slice(2).toLowerCase().padStart(64, "0")}`;
-  const transfer = (from, to, value, address = token) => ({ address, topics: [keccak256(Buffer.from("Transfer(address,address,uint256)")), topic(from), topic(to)], data: `0x${value.toString(16).padStart(64, "0")}` });
-  const explorer = editedExplorer((items, url) => (url.includes(pool.address) ? [...items, { ...items[0], hash: ADD_TX, raw_input: "0x61f04871", block_number: HEAD - 1, to: { hash: pool.address } }] : items));
-  const LEFT = BigInt(pool.config.minLiquidity);
-  // The Controller holds this much more than its known deposit of 5.
-  const run = (logs, extra = LEFT) => reconcile(t, { explorer, intercept: (_index, { method, params }) => {
-    if (method === "eth_getTransactionReceipt" && params[0] === ADD_TX) return ok({ transactionHash: ADD_TX, blockNumber: hex(HEAD - 1), status: "0x1", logs });
-    if (method === "eth_call" && params[0].data === `${selectorOf("currentRevenue(address)")}${topic(token).slice(2)}`) return ok(topic(hex(5n + extra)));
-    return undefined;
-  } });
-  const known = await run([transfer(OWNER, pool.address, 500), transfer(pool.address, controller.address, LEFT)]);
-  assert.equal(known.code, 2, known.stderr[0]);
-  assert.deepEqual([known.report.analytics.fees.byToken.wvc.poolRemainders, known.report.analytics.fees.byToken.wvc.unattributedRevenue], [String(LEFT), "0"]);
-  const receipts = known.requests.filter((request) => request.method === "eth_getTransactionReceipt").map((request) => request.params[0]);
-  const wvcPools = manifest.pools.filter((item) => item.loanToken === "wvc").map((item) => item.creationTxHash);
-  assert.deepEqual(receipts.filter((hash) => manifest.pools.some((item) => item.creationTxHash === hash)).sort(), [...new Set(wvcPools)].sort(), "only pools that lend the token are read");
-  for (const logs of [[], [transfer(pool.address, OWNER, LEFT)], [transfer(OWNER, controller.address, LEFT)], [transfer(pool.address, controller.address, LEFT, manifest.tokens.vinu.address)]]) {
-    const unknown = await run(logs);
-    assert.equal(unknown.code, 1);
-    assert.deepEqual(errorCodes(unknown), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
-  }
-  // Another amount from a pool is not a remainder, even when the sums would match.
-  for (const amount of [9n, LEFT - 1n, LEFT + 1n, 2n * LEFT]) {
-    const other = await run([transfer(pool.address, controller.address, amount)], amount);
-    assert.equal(other.code, 1);
-    assert.deepEqual(errorCodes(other), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
-  }
-});
-
-test("revenue in a token outside the manifest is read from the Controller", async (t) => {
-  virtualTime(t);
-  const token = `0x${"e7".repeat(20)}`;
-  const OTHER_TX = `0x${"d7".repeat(32)}`;
-  const word = (value) => BigInt(value).toString(16).padStart(64, "0");
-  const listed = editedExplorer((items, url) => (url.includes(controller.address) ? [...items, { ...items[0], hash: OTHER_TX, raw_input: `${selectorOf("depositRevenue(address,uint256)")}${word(token)}${word(3)}` }] : items));
-  const run = (revenue) => reconcile(t, {
-    explorer: (url) => (url.includes(OTHER_TX) ? status(503) : listed(url)),
-    intercept: (_index, { method, params }) => {
-      if (method === "trace_transaction" && params[0] === OTHER_TX) return ok([{ type: "call", action: { from: OWNER, to: token, input: `${selectorOf("transferFrom(address,address,uint256)")}${word(OWNER)}${word(controller.address)}${word(3)}` } }]);
-      if (method === "eth_call" && params[0].data === `${selectorOf("currentRevenue(address)")}${word(token)}`) return ok(`0x${word(revenue)}`);
-      return undefined;
-    },
-  });
-  const complete = await run(3);
-  assert.equal(complete.code, 2, complete.stderr[0]);
-  assertReadsAtHead(complete.requests);
-  const fees = Object.values(complete.report.analytics.fees.byToken).find((item) => same(item.tokenAddress, token));
-  assert.deepEqual([fees.directRevenue, fees.currentRevenue, fees.grossRevenue, fees.unattributedRevenue], ["3", "3", "3", "0"]);
-  assert.deepEqual(errorCodes(await run(4)), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
-  assert.deepEqual(errorCodes(await run(2)), ["ANALYTICS_REVENUE_NEGATIVE_RESIDUAL", "ANALYTICS_UNAVAILABLE"]);
-});
-
-test("a head run without Explorer data fails with the reason, and a --block run does not", async (t) => {
+test("without Explorer data only the inventory is missing: an error at the head, a warning with --block", async (t) => {
   virtualTime(t);
   const explorer = () => status(503);
   const head = await reconcile(t, { explorer });
   assert.equal(head.code, 1);
   assert.equal(head.report.summary.status, "UNHEALTHY");
-  assert.deepEqual(errorCodes(head), ["ANALYTICS_UNAVAILABLE"]);
-  assert.equal(head.stderr[0], "reconcile-legacy: error ANALYTICS_UNAVAILABLE analytics: expected complete bounded Explorer/RPC reconciliation, got Explorer block 600000 could not be read: Explorer HTTP 503, after 4 attempt(s)");
+  assert.equal(head.stderr[0], "reconcile-legacy: error ANALYTICS_INVENTORY_UNAVAILABLE analytics.inventory: expected complete Explorer transaction lists, got Explorer block 600000 could not be read: Explorer HTTP 503, after 4 attempts");
   assert.match(head.stderr[1], /; Explorer requests 4, retries 3, total wait 7\.0s$/);
 
-  const historical = await reconcile(t, { explorer, args: ["--block", String(HEAD)] });
+  const historical = await reconcile(t, { args: ["--block", String(HEAD)] });
   assert.equal(historical.code, 2);
-  assert.equal(historical.report.summary.analyticsAvailability, "UNAVAILABLE");
+  assertReadsAtHead(historical.requests);
+  assert.match(historical.stderr[0], /; Explorer requests 0,/);
+  assert.equal(historical.report.analytics.inventory.status, "UNAVAILABLE");
+  for (const { report } of [head, historical]) {
+    assert.deepEqual([report.summary.analyticsAvailability, report.analytics.loans.historicalTransactions.borrow, report.analytics.fees.byToken.wvc.directRevenue], ["AVAILABLE", 1, "5"]);
+  }
 });
 
-test("an unreadable Controller event scan fails a run, with --block too", async (t) => {
+test("an unreadable or invalid event scan ends a run, with --block too", async (t) => {
   virtualTime(t);
-  const isScan = ({ method, params }) => method === "eth_getLogs" && same(String(params[0].address), controller.address);
   for (const args of [[], ["--block", String(HEAD)]]) {
-    const refused = await reconcile(t, { args, intercept: (_index, request) => (isScan(request) ? rpcError(-32000, "query timeout") : undefined) });
-    assert.match(refused.error.message, /RPC -32000: query timeout/);
-    const malformed = await reconcile(t, { args, intercept: (_index, request) => (isScan(request) ? ok([{ address: OWNER }]) : undefined) });
-    assert.equal(malformed.code, 1);
-    assert.ok(errorCodes(malformed).includes("CONTROLLER_ANALYTICS_EVENTS_UNAVAILABLE"));
+    const { requests } = await reconcile(t, { args });
+    const scans = requests.flatMap(({ method }, index) => (method === "eth_getLogs" ? [index] : []));
+    // The events, and the transfers to and from the Controller.
+    assert.equal(scans.length, 18);
+    const at = (index, response) => reconcile(t, { args, intercept: (position) => (position === index ? response : undefined) });
+    assert.match((await at(scans[0], rpcError(-32000, "query timeout"))).error.message, /RPC -32000: query timeout/);
+    assert.match((await at(scans[0], ok([{ address: OWNER }]))).error.message, /^Event log 0 is invalid: it has an unexpected emitter$/);
+    const transfers = await at(scans[6], ok([{ address: OWNER }]));
+    assert.equal(transfers.error.message, "Event log 0 is invalid: it has an unexpected emitter");
+    assert.deepEqual(transfers.output, []);
   }
 });
 

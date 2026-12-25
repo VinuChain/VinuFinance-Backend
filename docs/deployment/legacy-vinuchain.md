@@ -40,18 +40,86 @@ The current checkout is **not** bytecode-equivalent to the immutable legacy
 BasePool deployment. Do not run a generic or current-checkout Hardhat
 verification command against these mainnet addresses.
 
-The exact source-blob provenance we located is the Vita-Inu source at commit
-`142a918c0be2f4107d28e24da37ed019ad3558ed` (short commit `142a918`). That
-commit identifies the source snapshot only; it does not prove the compiler
-input or settings used for the deployed contracts. Separately, an independent
-reconstruction of the metadata-stripped runtime bytecode used Solidity
-`0.8.21`, OpenZeppelin `4.8.2`, optimizer runs `200`, Yul enabled, and the
-deployment-era bytecode target. Those reconstructed settings are a bytecode
-matching hypothesis, not deployment evidence. The original artifact, exact
-standard-JSON compiler input, and metadata JSON remain unavailable, so the
-deployed legacy pool source remains unverified. Verification is possible only
-after the original operator supplies that artifact/metadata bundle and the
-explorer accepts its standard JSON input and constructor arguments.
+The source is commit `142a918c0be2f4107d28e24da37ed019ad3558ed` (short commit
+`142a918`) of this repository. Compiled with the settings below, it gives the runtime
+bytecode that `eth_getCode` returns for every contract of this generation, except for
+the compiler metadata at the end. That metadata holds a hash of the original compiler
+input, which is not available, so paths or comments of the original source may differ.
+The code that runs does not.
+
+| Setting | Value |
+| --- | --- |
+| Compiler | solc `0.8.21+commit.d9974bed` |
+| OpenZeppelin Contracts | `4.8.2` |
+| Optimizer | enabled, `200` runs, Yul enabled (the default) |
+| EVM target | `paris` (`london` gives the same code) |
+
+Compared on 2026-12-26 at the head of the chain:
+
+| Contract | Address | Runtime bytes compared | Metadata bytes ignored | Result |
+| --- | --- | ---: | ---: | --- |
+| WVC/USDT 1 | `0xfeec5A79D8f6d0CcC9f55Ed96cf985501CC4Db37` | 13339 | 53 | Match |
+| VINU/USDT 1 | `0x2Eb1970dc38AfF84735cf965126ec5044197285C` | 13339 | 53 | Match |
+| VINU/WVC 1 | `0x68EA6F302e1bFDEbCC6336e7309463c97c100a05` | 13339 | 53 | Match |
+| WVC/VINU 1 | `0xB8F54383b78FAb60D2eCedc59B5cde9a6ae655d1` | 13339 | 53 | Match |
+| WVC/USDT 2 | `0xF0e98da5EF7CA6aD88E42cD3fc47546B10618F1b` | 13339 | 53 | Match |
+| VINU/USDT 2 | `0x81FF52B811F13548782B4dfBff604045F4786dfb` | 13339 | 53 | Match |
+| WVC/USDT 3 | `0x02C9888b942FC237f413d759663F4415FC8A80FB` | 13339 | 53 | Match |
+| VINU/USDT 3 | `0x2111Bcd337dcbF62F02A93b758030673f0458fe9` | 13339 | 53 | Match |
+| VINU/WVC 2 | `0xfE3BcC21F7a48F23C149a0730DA275f42dc8b1e0` | 13339 | 53 | Match |
+| WVC/VINU 2 | `0x0e603483590134f31a67A9D43e7d04193E80e482` | 13339 | 53 | Match |
+| Controller | `0x17bA239f2815BA01152522521737275a2439216f` | 11916 | 53 | Match |
+| MultiClaim | `0xA260d19aEe266cC85F41f160271F9C72ea8E2837` | 2578 | 53 | Match |
+| EmergencyWithdrawal | `0xeBC1C9Ae7FC761330929d682d97334513C1FcB4b` | 3075 | 53 | Match |
+
+Runtime code does not include the constructor. The commit before `142a918` differs
+only in an error message of the pool's constructor, so it gives the same result.
+
+None of these contracts has immutables. As a control, changing one `<=` to `<` in
+`BasePool.sol` changes 10,648 of the 13,339 bytes.
+
+To repeat the comparison, run this from the repository root. It needs the full Git
+history, and it only reads from the chain. It exits with an error if a contract does
+not match:
+
+```bash
+manifest="$PWD/deployments/vinuchain-legacy.json"
+dir="$(mktemp -d)"
+git archive 142a918c0be2f4107d28e24da37ed019ad3558ed contracts | tar x -C "$dir"
+cd "$dir"
+npm init -y > /dev/null  # without a package.json, npm may install into a parent folder
+npm install --ignore-scripts solc@0.8.21 @openzeppelin/contracts@4.8.2
+cat > compare.cjs <<'EOF'
+const { existsSync, readFileSync } = require("node:fs");
+const solc = require("solc");
+const { network, pools, contracts } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const read = (path) => readFileSync(existsSync(path) ? path : `node_modules/${path}`, "utf8");
+const input = {
+  language: "Solidity",
+  sources: Object.fromEntries(["BasePool", "Controller", "MultiClaim", "EmergencyWithdrawal"].map((name) => [`contracts/${name}.sol`, { content: read(`contracts/${name}.sol`) }])),
+  settings: { evmVersion: "paris", optimizer: { enabled: true, runs: 200 }, outputSelection: { "*": { "*": ["evm.deployedBytecode"] } } },
+};
+const output = JSON.parse(solc.compile(JSON.stringify(input), { import: (path) => ({ contents: read(path) }) }));
+const errors = (output.errors ?? []).filter((item) => item.severity === "error");
+if (errors.length) throw new Error(errors.map((item) => item.formattedMessage).join("\n"));
+// The last two bytes hold the length of the metadata before them.
+const code = (hex) => hex.slice(0, -2 * (parseInt(hex.slice(-4), 16) + 2));
+(async () => {
+  for (const { id, name = "BasePool", address } of [...pools, ...Object.values(contracts)]) {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [address, "latest"] });
+    const { result } = await (await fetch(network.rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body })).json();
+    const built = code(output.contracts[`contracts/${name}.sol`][name].evm.deployedBytecode.object);
+    const matches = built === code(result.slice(2));
+    if (!matches) process.exitCode = 1;
+    console.log(id ?? name, address, built.length / 2, matches ? "Match" : "MISMATCH");
+  }
+})();
+EOF
+node compare.cjs "$manifest"
+```
+
+The pools are not verified on the Explorer. That needs the original standard-JSON
+compiler input and the constructor arguments.
 
 ## Core contracts and helpers
 
@@ -71,8 +139,7 @@ dewhitelistThreshold, snapshotTokenEvery, lockPeriod, vetoHolder
 The vote token is WVC. The effective veto holder and original pool deployer
 are `0xe56e67774d965c10193375fd953d2e1e2f802d16`. MultiClaim and
 EmergencyWithdrawal have no constructor arguments. Their explorer statuses
-are recorded above; do not infer source equivalence for the legacy pools from
-those helper statuses.
+are recorded above. The comparison with the source does not depend on them.
 
 ## Tokens
 

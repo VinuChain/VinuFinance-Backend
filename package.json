@@ -96,7 +96,7 @@
     "coverage:gate": "node scripts/check_coverage.js",
     "test:foundry": "forge test --match-path \"test/foundry/*.t.sol\" -vv",
     "reconcile:legacy": "node scripts/reconcile-legacy.mjs",
-    "test:reconcile:legacy": "node scripts/reconcile-legacy.test.mjs && node --test --test-timeout=60000 scripts/reconcile-legacy.rpc.test.mjs scripts/reconcile-legacy.every-read-http.test.mjs scripts/reconcile-legacy.every-read-body.test.mjs scripts/reconcile-legacy.every-read-error.test.mjs",
+    "test:reconcile:legacy": "node scripts/reconcile-legacy.test.mjs && node --test --test-timeout=60000 scripts/reconcile-legacy.events.test.mjs scripts/reconcile-legacy.rpc.test.mjs scripts/reconcile-legacy.every-read-http.test.mjs scripts/reconcile-legacy.every-read-body.test.mjs scripts/reconcile-legacy.every-read-error.test.mjs",
     "verify:compiler": "yarn hardhat clean && yarn hardhat compile --force && forge build --force && node scripts/verify_compiler_alignment.js",
     "verify:network": "node scripts/verify_vinuexplorer_config.js && yarn hardhat verify --list-networks",
     "audit:gate": "yarn audit --json | node scripts/audit_gate.js"

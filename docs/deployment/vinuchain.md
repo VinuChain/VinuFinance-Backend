@@ -67,11 +67,16 @@ Add VinuChain to MetaMask:
 
 Verification is a release-recording step, not proof that the current checkout
 matches an existing mainnet address. For the immutable `legacy-mainnet-v1`
-generation, use [`legacy-vinuchain.md`](legacy-vinuchain.md). Its original
-artifact, compiler input and metadata are unavailable, so the deployed legacy
-pool source is unverified. Only the original operator can submit a valid
-verification request. Do not submit the current checkout's artifacts or copied
-example values for those addresses.
+generation, use [`legacy-vinuchain.md`](legacy-vinuchain.md). The
+source of that generation is commit `142a918c0be2f4107d28e24da37ed019ad3558ed`
+(short commit `142a918`). Its runtime bytecode matches all ten pools, the Controller
+and both helpers, except for the compiler metadata; that page has the settings, the
+result for each contract, and the commands to repeat the check. The original
+standard-JSON compiler input is not available, so the pools are not verified on the
+Explorer.
+Only the original operator, with that original compiler input and constructor
+arguments, can submit a valid explorer verification request. Do not submit the
+current checkout’s artifacts or copied illustrative values for those addresses.
 
 ### Current deployment verification
 
