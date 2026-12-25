@@ -313,7 +313,7 @@ test("the transfers of the Controller are read only when its events do not expla
   const quiet = ({ logs, revenue }) => ({ logs: logs.filter((log) => log.transactionHash !== DEPOSIT_TX), revenue: { ...revenue, [wvc]: 0n } });
   const run = await passes(t, { chain: quiet });
   assert.equal(scans(run), RANGES);
-  assert.match(run.report.analytics.rewards.proof, /all exactly zero/);
+  assert.equal(run.report.analytics.rewards.proof, "The current reward supply, all Reward events and all uncollected rewards that were read are zero at the resolved block. No reward deposit or collection was found.");
   assert.equal(scans(await passes(t)), 3 * RANGES);
   // Claims and votes have events, so they need no transfers.
   const active = (chain) => ({

@@ -1458,15 +1458,16 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
     };
   });
   // Borrow fees and vote deposits have events. When they explain the revenue and the
-  // balance of every token, and no reward was ever paid in or out, there is nothing
-  // else to find. Only otherwise are the transfers of the Controller read.
+  // balance of every token, and there is no reward supply and no Reward above zero,
+  // the events explain the whole state. Only otherwise are the transfers of the
+  // Controller read.
   const explained = rewardEventTotal === 0n && (rewardSupplyRead.value ?? 0n) === 0n
     && accounts.every((item) => item.grossRevenue === item.borrowFees && item.balance === item.grossRevenue - item.claimed + item.votes);
   const flows = explained
     ? { byToken: new Map(), collections: [], deposits: [], supplied: 0n }
     : await readControllerFlows(rpc, manifest, block.number, { voteToken, accounts, rewardSupply: rewardSupplyRead.value, rewardEventTotal }, controllerEvents, feeTransfers, findings, budget);
 
-  // Without rewardSupply(), both proofs above leave nothing for it.
+  // Without rewardSupply(), both cases above found nothing that could belong to it.
   const rewardSupply = rewardSupplyRead.value ?? 0n;
   const { supplied } = flows;
   const collected = total(flows.collections);
@@ -1476,13 +1477,13 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
   const rewards = {
     status: "AVAILABLE",
     rewardSupply: rewardSupply.toString(),
-    rewardSupplySource: rewardSupplyRead.source ?? "derived:the Controller's transfers and balance leave nothing for it",
+    rewardSupplySource: rewardSupplyRead.source ?? "derived:nothing that could belong to it was found in the Controller's accounts",
     ...(rewardSupplyRead.unavailable ? { rewardSupplyReadNote: rewardSupplyRead.unavailable } : {}),
     supplyDeposits: { transactions: supplyUnresolved ? null : deposits("depositRewardSupply").length, total: supplied.toString(), records: deposits("depositRewardSupply").map((item) => ({ transactionHash: item.transactionHash, amount: item.amount.toString() })) },
     collections: { transactions: flows.collections.length, total: collected.toString(), records: flows.collections.map((item) => ({ transactionHash: item.transactionHash, mode: item.mode, amount: item.amount.toString() })) },
     rewardEvents: { transactions: controllerEvents.rewards.length, total: rewardEventTotal.toString() },
     proof: rewardSupply === 0n && supplied === 0n && collected === 0n && rewardEventTotal === 0n
-      ? "Current reward supply, reward deposits, collections, and Reward event amounts are all exactly zero at the resolved block."
+      ? "The current reward supply, all Reward events and all uncollected rewards that were read are zero at the resolved block. No reward deposit or collection was found."
       : undefined,
   };
   // "unresolved" transfers are deposits of revenue or of rewards, or plain transfers.

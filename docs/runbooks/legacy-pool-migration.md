@@ -57,7 +57,7 @@ These can make an amount wrong, and the run does not notice it:
   would hide it. `claimedByToken` would be too low.
 - **A `Reward` above zero, when the whole reward supply was given out and collected.** If
   the Transfer logs are not scanned, the supply paid in, the rewards and the collections
-  would all show zero, and `rewards.proof` would say so too.
+  would all show zero. `rewards.proof` speaks only of what was read and found.
 - **A `Reward` above zero for an account that never was an LP of these ten pools.**
 
 Only another whitelisted pool could give a reward above zero: these ten have a
@@ -134,7 +134,7 @@ HTTP errors, timeouts, malformed answers, other JSON-RPC errors), the command
 prints the reason, writes no report and exits 1. Only three JSON-RPC errors are
 answers: `query returned too many results` halves the range, an EVM failure in the full-exit simulation is reported as a reverted
 exit, and `missing trie node` for `rewardSupply()` leads to a derived zero. That zero
-needs a proof: the Controller must have received nothing that could belong to the
+needs a check: the run must have found nothing that could belong to the
 reward supply. Otherwise the analytics are unavailable.
 
 **Explorer limits.** HTTP 429, HTTP 5xx and timeouts are retried after about 1, 2
