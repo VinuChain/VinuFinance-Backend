@@ -480,7 +480,7 @@
   "knownRisks": [
     "USDT has 6 decimals; the first two legacy USDT pools declare collTokenDecimals=18 while the later four declare 6. The reconciler flags the two mismatches; never treat USDT amounts as 18-decimal collateral.",
     "The legacy BasePool runtime is not the audited sat-subtract generation; a historical claim against pool 0x68EA6F302e1bFDEbCC6336e7309463c97c100a05 loan 1 returns Panic(0x11).",
-    "Controller and token contracts are only partially verified and all ten BasePool instances are unverified; source/artifact/constructor equivalence is not established.",
+    "On the Explorer, the Controller and two token contracts are only partially verified, and all ten BasePool instances and USDT are unverified. The runtime code of the Controller and the pools matches source snapshot 142a918, except for the compiler metadata; see docs/deployment/legacy-vinuchain.md.",
     "No production API/monitoring service is represented by this contracts repository; frontend service wiring remains an external release dependency."
   ]
 }

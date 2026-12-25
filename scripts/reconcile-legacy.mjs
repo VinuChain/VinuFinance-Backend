@@ -49,7 +49,6 @@ const RPC_TOTAL_MS = 15 * 60_000;
 const RPC_MAX_ATTEMPTS = 8;
 const RPC_BACKOFF_MS = 1_000;
 const RPC_MAX_BACKOFF_MS = 60_000;
-const UINT256_MAX_DECIMAL = ((1n << 256n) - 1n).toString();
 const PRODUCTION_EXPLORER_ORIGIN = "https://mainnet.vinuexplorer.org";
 const NEW_SUB_POOL_INTERFACE = new ethersUtils.Interface([
   "event NewSubPool(address loanCcyToken,address collCcyToken,uint256 loanTenor,uint256 maxLoanPerColl,uint256 r1,uint256 r2,uint256 liquidityBnd1,uint256 liquidityBnd2,uint256 minLoan,uint256 creatorFee,address poolController,uint96 rewardCoefficient)",
@@ -65,26 +64,25 @@ const TRANSFER_TOPIC = TRANSFER_INTERFACE.getEventTopic("Transfer");
 const ANALYTICS_POOL_INTERFACE = new ethersUtils.Interface([
   "function borrow(address,uint128,uint128,uint128,uint256,uint256)",
   "function repay(uint256,address)",
+  "event Repay(address indexed borrower,uint256 loanIdx,uint256 repaymentAmount)",
   "event Borrow(address indexed borrower,uint256 loanIdx,uint256 collateral,uint256 loanAmount,uint256 repaymentAmount,uint256 totalLpShares,uint256 indexed expiry,uint256 indexed referralCode)",
 ]);
 const ANALYTICS_CONTROLLER_INTERFACE = new ethersUtils.Interface([
-  "function depositRewardSupply(uint256)",
-  "function collectReward(bool)",
-  "function depositRevenue(address,uint256)",
   "event TokenSnapshotPerformed(address indexed tokenId,uint256 tokenSnapshotIdx,uint256 voteTokenTotalSupply,uint256 collectedRevenue,uint256 subTimestamp)",
   "event TokenClaimed(address indexed tokenId,address indexed account,uint256 indexed tokenSnapshotIdx,uint256 accountSnapshotIdx,uint256 amount,uint256 totalClaimedRevenue)",
   "event Reward(address account,uint128 liquidity,uint32 duration,uint96 rewardCoefficient,uint256 amount)",
   "event DepositedVoteToken(address indexed account,uint256 amount,uint256 newBalance,uint256 newTotalSupply,uint256 subTimestamp)",
+  "event WithdrawnVoteToken(address indexed account,uint256 amount,uint256 newBalance,uint256 newTotalSupply,uint256 subTimestamp)",
 ]);
 const ANALYTICS_CONTROLLER_TOPICS = [
   "TokenSnapshotPerformed",
   "TokenClaimed",
   "Reward",
   "DepositedVoteToken",
+  "WithdrawnVoteToken",
 ].map((name) => ANALYTICS_CONTROLLER_INTERFACE.getEventTopic(name));
 const BORROW_TOPIC = ANALYTICS_POOL_INTERFACE.getEventTopic("Borrow");
-const TRANSFER_SELECTOR = selector("transfer(address,uint256)");
-const TRANSFER_FROM_SELECTOR = selector("transferFrom(address,address,uint256)");
+const REPAY_TOPIC = ANALYTICS_POOL_INTERFACE.getEventTopic("Repay");
 
 function keccak256(input) {
   return ethersUtils.keccak256(input);
@@ -176,19 +174,6 @@ function validHex(value) {
   return typeof value === "string" && /^0x[0-9a-f]*$/i.test(value) && value.length % 2 === 0;
 }
 
-function validDecimal(value) {
-  return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value);
-}
-
-function validUint256Decimal(value) {
-  if (!validDecimal(value) || value.length > UINT256_MAX_DECIMAL.length) return false;
-  return value.length < UINT256_MAX_DECIMAL.length || value <= UINT256_MAX_DECIMAL;
-}
-
-function validTokenDecimals(value) {
-  return validDecimal(value) && value.length <= 3 && Number(value) <= 255;
-}
-
 // waitedMs reports the time spent waiting out RPC rate limits. The RPC client
 // limits those waits itself, so they do not count against this budget.
 function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs = ANALYTICS_TIMEOUT_MS, waitedMs = () => 0) {
@@ -238,27 +223,6 @@ function validateExplorerAddressTransactionPage(payload) {
   return { items, nextPageParams };
 }
 
-function validateExplorerTransfer(item, index, expectedTokenDecimals) {
-  const label = `Explorer transfer ${index}`;
-  if (!isPlainObject(item) || !validHash(item.transaction_hash)) throw new Error(`${label}.transaction_hash is invalid`);
-  if (!validDecimal(item.log_index)) throw new Error(`${label}.log_index is invalid`);
-  if (!isPlainObject(item.from) || !ADDRESS_RE.test(item.from.hash)) throw new Error(`${label}.from.hash is invalid`);
-  if (!isPlainObject(item.to) || !ADDRESS_RE.test(item.to.hash)) throw new Error(`${label}.to.hash is invalid`);
-  if (!isPlainObject(item.token) || !ADDRESS_RE.test(item.token.address)) throw new Error(`${label}.token.address is invalid`);
-  if (!isPlainObject(item.total) || !validUint256Decimal(item.total.value) || !validTokenDecimals(item.total.decimals)) throw new Error(`${label}.total is invalid`);
-  const expectedDecimals = expectedTokenDecimals?.get(item.token.address.toLowerCase());
-  if (expectedDecimals !== undefined && Number(item.total.decimals) !== expectedDecimals) throw new Error(`${label}.total.decimals does not match the manifest token`);
-  return item;
-}
-
-function validateExplorerTransferPage(payload, expectedTokenDecimals) {
-  if (!isPlainObject(payload) || !Array.isArray(payload.items)) throw new Error("Explorer transfer page must contain an items array");
-  if (payload.items.length > EXPLORER_PAGE_SIZE_CAP) throw new Error(`Explorer transfer page exceeds ${EXPLORER_PAGE_SIZE_CAP} items`);
-  const nextPageParams = validateNextPageParams(payload.next_page_params, "Explorer transfer page");
-  const items = payload.items.map((item, index) => validateExplorerTransfer(item, index, expectedTokenDecimals));
-  return { items, nextPageParams };
-}
-
 class ExplorerClient {
   constructor(url, { timeoutMs = EXPLORER_TIMEOUT_MS, fetchImpl = globalThis.fetch, stats = { requests: 0, retries: 0, waitedMs: 0 } } = {}) {
     this.baseUrl = safeExplorerApiUrl(url);
@@ -292,7 +256,7 @@ class ExplorerClient {
     }
   }
 
-  async request(path, query = {}, { maxAttempts = EXPLORER_MAX_ATTEMPTS, retryNotFound = false, budget } = {}) {
+  async request(path, query = {}, { retryNotFound = false, budget } = {}) {
     if (typeof path !== "string" || !path.startsWith("/")) throw new Error("Explorer API path must be absolute");
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(query)) {
@@ -303,7 +267,7 @@ class ExplorerClient {
       if (attempt > 1) this.stats.retries += 1;
       const { value, problem, waitMs } = await this.attempt(url.toString(), retryNotFound);
       if (problem === undefined) return value;
-      if (attempt >= maxAttempts) throw new Error(`${problem}, after ${attempt} attempt(s)`);
+      if (attempt >= EXPLORER_MAX_ATTEMPTS) throw new Error(`${problem}, after ${attempt} attempts`);
       const pauseMs = Math.max(waitMs, backoffWithJitter(attempt, EXPLORER_BACKOFF_MS, EXPLORER_MAX_WAIT_MS));
       if (pauseMs > EXPLORER_MAX_WAIT_MS) throw new Error(`${problem}, and the requested wait is over ${EXPLORER_MAX_WAIT_MS}ms`);
       assertAnalyticsTime(budget, pauseMs);
@@ -320,12 +284,6 @@ class ExplorerClient {
   addressTransactions(address, pageParams = undefined, budget = undefined) {
     if (!ADDRESS_RE.test(address)) throw new Error(`Invalid Explorer address: ${address}`);
     return this.request(`/addresses/${address}/transactions`, pageParams, { budget });
-  }
-
-  // One attempt: when it fails, the caller reads the RPC trace instead.
-  transactionTransfers(hash, pageParams = undefined) {
-    if (!validHash(hash)) throw new Error(`Invalid Explorer transaction hash: ${hash}`);
-    return this.request(`/transactions/${hash}/token-transfers`, pageParams, { maxAttempts: 1 });
   }
 }
 
@@ -355,38 +313,6 @@ async function readExplorerAddressTransactions(client, address, {
       transactions.push(item);
     }
     if (!page.nextPageParams) return { address: address.toLowerCase(), pages, transactions };
-    pageParams = page.nextPageParams;
-  }
-}
-
-async function readExplorerTransactionTransfers(client, hash, {
-  maxPages = EXPLORER_MAX_PAGES,
-  maxTransactions = EXPLORER_MAX_TRANSACTIONS,
-  expectedTokenDecimals,
-  budget,
-} = {}) {
-  if (!client || typeof client.transactionTransfers !== "function") throw new Error("Explorer transfer client is invalid");
-  if (!validHash(hash)) throw new Error(`Invalid Explorer transaction hash: ${hash}`);
-  if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error("Explorer transfer page cap must be positive");
-  if (!Number.isInteger(maxTransactions) || maxTransactions < 1) throw new Error("Explorer transfer cap must be positive");
-  const transfers = [];
-  const transferIds = new Set();
-  let pageParams;
-  let pages = 0;
-  while (true) {
-    pages += 1;
-    if (pages > maxPages) throw new Error(`Explorer transfer page cap exceeded for ${hash}`);
-    consumeAnalyticsBudget(budget);
-    const page = validateExplorerTransferPage(await client.transactionTransfers(hash, pageParams), expectedTokenDecimals);
-    if (page.items.some((item) => item.transaction_hash.toLowerCase() !== hash.toLowerCase())) throw new Error(`Explorer transfer response is not bound to transaction ${hash}`);
-    if (transfers.length + page.items.length > maxTransactions) throw new Error(`Explorer transfer cap exceeded for ${hash}`);
-    for (const item of page.items) {
-      const id = `${item.transaction_hash.toLowerCase()}:${item.log_index}`;
-      if (transferIds.has(id)) throw new Error(`Explorer transfer ${id} was returned more than once`);
-      transferIds.add(id);
-      transfers.push(item);
-    }
-    if (!page.nextPageParams) return { hash: hash.toLowerCase(), pages, transfers };
     pageParams = page.nextPageParams;
   }
 }
@@ -474,7 +400,6 @@ const RPC_RESULT_CHECKS = {
   eth_getLogs: (result) => Array.isArray(result) && result.every(isPlainObject),
   eth_getTransactionReceipt: (result, [hash]) => result === null
     || (isPlainObject(result) && Array.isArray(result.logs) && isQuantity(result.blockNumber) && validHash(result.transactionHash) && result.transactionHash.toLowerCase() === hash.toLowerCase()),
-  trace_transaction: (result) => Array.isArray(result) && result.every(isPlainObject),
 };
 
 // A JSON-RPC error that the caller said it can handle.
@@ -683,38 +608,65 @@ function textValue(value) {
   return typeof value === "string" ? value : value.toString();
 }
 
-async function readNewSubPoolEvents(rpc, manifest, toBlockHex, findings) {
-  const fromBlock = BigInt(manifest.network.eventScanStartBlock);
-  const toBlock = BigInt(toBlockHex);
-  if (fromBlock > toBlock) {
-    addFinding(findings, "error", "EVENT_SCAN_RANGE_INVALID", "events.range", `<= ${toBlock}`, fromBlock);
-    return { fromBlock: Number(fromBlock), toBlock: Number(toBlock), chunkSize: EVENT_CHUNK_SIZE, chunks: 0, records: [] };
-  }
+function validateLog(log, filter, fromBlock, toBlock) {
+  if (!isPlainObject(log)) throw new Error("it is not an object");
+  if (!filter.address.some((address) => sameAddress(address, log.address))) throw new Error("it has an unexpected emitter");
+  if (!isQuantity(log.blockNumber)) throw new Error("blockNumber is invalid");
+  if (BigInt(log.blockNumber) < fromBlock || BigInt(log.blockNumber) > toBlock) throw new Error("blockNumber is outside the requested range");
+  if (!validHash(log.blockHash)) throw new Error("blockHash is invalid");
+  if (!validHash(log.transactionHash)) throw new Error("transactionHash is invalid");
+  if (!isQuantity(log.logIndex)) throw new Error("logIndex is invalid");
+  if (log.removed !== undefined && log.removed !== false) throw new Error("it was removed");
+  if (!validHex(log.data) || !Array.isArray(log.topics) || !log.topics.every(validHash)) throw new Error("ABI fields are invalid");
+  if (!filter.topics.every((wanted, index) => wanted === null || wanted.some((topic) => topic.toLowerCase() === log.topics[index]?.toLowerCase()))) throw new Error("it has unexpected topics");
+}
 
+const logId = ({ transactionHash, logIndex }) => `${transactionHash.toLowerCase()}:${BigInt(logIndex)}`;
+
+// Reads all logs of a filter up to a block, in ranges that the public RPC accepts.
+// An invalid log ends the run: the read did not give valid data.
+async function scanLogs(rpc, manifest, toBlockHex, filter, budget) {
+  const firstBlock = BigInt(manifest.network.eventScanStartBlock);
+  const lastBlock = BigInt(toBlockHex);
+  const size = BigInt(EVENT_CHUNK_SIZE);
+  if (firstBlock > lastBlock) throw new Error(`Event range starts after block ${lastBlock}`);
+  const chunks = Number((lastBlock - firstBlock) / size) + 1;
+  if (chunks > MAX_EVENT_CHUNKS) throw new Error(`Event scan cap exceeded at ${chunks} chunks`);
   const logs = [];
-  let chunks = 0;
-  for (let start = fromBlock; start <= toBlock; start += BigInt(EVENT_CHUNK_SIZE)) {
-    chunks += 1;
-    if (chunks > MAX_EVENT_CHUNKS) {
-      addFinding(findings, "error", "EVENT_SCAN_CAP_EXCEEDED", "events.chunks", `<= ${MAX_EVENT_CHUNKS}`, chunks);
-      break;
+  const seen = new Set();
+  for (let start = firstBlock; start <= lastBlock; start += size) {
+    const end = start + size - 1n < lastBlock ? start + size - 1n : lastBlock;
+    consumeAnalyticsBudget(budget);
+    for (const log of await rpc.request("eth_getLogs", [{ ...filter, fromBlock: blockTag(start.toString()), toBlock: blockTag(end.toString()) }])) {
+      try {
+        validateLog(log, filter, start, end);
+        if (seen.has(logId(log))) throw new Error("it was returned more than once");
+      } catch (error) {
+        throw new Error(`Event log ${logs.length} is invalid: ${error.message}`);
+      }
+      seen.add(logId(log));
+      logs.push(log);
     }
-    const end = start + BigInt(EVENT_CHUNK_SIZE - 1) < toBlock ? start + BigInt(EVENT_CHUNK_SIZE - 1) : toBlock;
-    const result = await rpc.request("eth_getLogs", [{
-      address: manifest.pools.map((pool) => pool.address),
-      fromBlock: blockTag(start.toString()),
-      toBlock: blockTag(end.toString()),
-      topics: [NEW_SUB_POOL_TOPIC],
-    }]);
-    if (!Array.isArray(result)) throw new Error("eth_getLogs returned a non-array result");
-    logs.push(...result);
   }
+  return { range: { fromBlock: Number(firstBlock), toBlock: Number(lastBlock), chunkSize: EVENT_CHUNK_SIZE, chunks }, logs };
+}
 
+// Every event the report uses, in one scan.
+function scanContractEvents(rpc, manifest, toBlockHex) {
+  return scanLogs(rpc, manifest, toBlockHex, {
+    address: [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)],
+    topics: [[NEW_SUB_POOL_TOPIC, ADD_LIQUIDITY_TOPIC, BORROW_TOPIC, REPAY_TOPIC, ...ANALYTICS_CONTROLLER_TOPICS]],
+  });
+}
+
+const logsWithTopic = (scan, topic) => scan.logs.filter((log) => log.topics[0].toLowerCase() === topic);
+
+function decodeNewSubPoolEvents(scan, manifest, findings) {
   const expected = new Map(manifest.pools.map((pool) => [pool.address.toLowerCase(), pool]));
   const controllerAddress = manifest.contracts.controller.address;
   const seen = new Map();
   const records = [];
-  for (const log of logs) {
+  for (const log of logsWithTopic(scan, NEW_SUB_POOL_TOPIC)) {
     const address = String(log.address).toLowerCase();
     if (!expected.has(address)) continue;
     let parsed;
@@ -763,68 +715,18 @@ async function readNewSubPoolEvents(rpc, manifest, toBlockHex, findings) {
   for (const pool of manifest.pools) {
     if (!seen.has(pool.address.toLowerCase())) addFinding(findings, "error", "MISSING_NEW_SUBPOOL", `events.${pool.id}`, "one event", 0);
   }
-  return {
-    fromBlock: Number(fromBlock),
-    toBlock: Number(toBlock),
-    chunkSize: EVENT_CHUNK_SIZE,
-    chunks,
-    topic: NEW_SUB_POOL_TOPIC,
-    records,
-  };
+  return { ...scan.range, topic: NEW_SUB_POOL_TOPIC, records };
 }
 
-function validateControllerAnalyticsLog(log, index, controllerAddress, fromBlock, toBlock) {
-  const label = `Controller analytics log ${index}`;
-  if (!isPlainObject(log)) throw new Error(`${label} must be an object`);
-  if (!sameAddress(log.address, controllerAddress)) throw new Error(`${label} has an unexpected emitter`);
-  if (!/^0x[0-9a-f]+$/i.test(log.blockNumber ?? "")) throw new Error(`${label}.blockNumber is invalid`);
-  const block = BigInt(log.blockNumber);
-  if (block < fromBlock || block > toBlock) throw new Error(`${label}.blockNumber is outside the requested range`);
-  if (!validHash(log.blockHash)) throw new Error(`${label}.blockHash is invalid`);
-  if (!validHash(log.transactionHash)) throw new Error(`${label}.transactionHash is invalid`);
-  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(log.logIndex ?? "")) throw new Error(`${label}.logIndex is invalid`);
-  if (log.removed !== undefined && typeof log.removed !== "boolean") throw new Error(`${label}.removed is invalid`);
-  if (log.removed === true) throw new Error(`${label} was removed`);
-  if (!validHex(log.data) || !Array.isArray(log.topics) || log.topics.some((topic) => !validHash(topic))) throw new Error(`${label} ABI fields are invalid`);
-}
-
-async function readControllerAnalyticsEvents(rpc, manifest, toBlockHex, findings, budget) {
-  const fromBlock = BigInt(manifest.network.eventScanStartBlock);
-  const toBlock = BigInt(toBlockHex);
-  if (fromBlock > toBlock) throw new Error(`Controller event range starts after block ${toBlock}`);
-  const logs = [];
-  let chunks = 0;
-  for (let start = fromBlock; start <= toBlock; start += BigInt(EVENT_CHUNK_SIZE)) {
-    chunks += 1;
-    if (chunks > MAX_EVENT_CHUNKS) throw new Error(`Controller event scan cap exceeded at ${chunks} chunks`);
-    const end = start + BigInt(EVENT_CHUNK_SIZE - 1) < toBlock ? start + BigInt(EVENT_CHUNK_SIZE - 1) : toBlock;
-    consumeAnalyticsBudget(budget);
-    const result = await rpc.request("eth_getLogs", [{
-      address: manifest.contracts.controller.address,
-      fromBlock: blockTag(start.toString()),
-      toBlock: blockTag(end.toString()),
-      topics: [ANALYTICS_CONTROLLER_TOPICS],
-    }]);
-    if (!Array.isArray(result)) throw new Error("eth_getLogs returned a non-array Controller analytics response");
-    logs.push(...result);
-  }
+function decodeControllerEvents(scan, manifest) {
   const snapshots = [];
   const claims = [];
   const rewards = [];
   const depositedVoteTokens = [];
-  const seenLogs = new Set();
-  for (const [index, log] of logs.entries()) {
-    let parsed;
-    try {
-      validateControllerAnalyticsLog(log, index, manifest.contracts.controller.address, fromBlock, toBlock);
-      const logId = `${log.transactionHash.toLowerCase()}:${log.logIndex.toLowerCase()}`;
-      if (seenLogs.has(logId)) throw new Error(`${logId} was returned more than once`);
-      seenLogs.add(logId);
-      parsed = ANALYTICS_CONTROLLER_INTERFACE.parseLog({ topics: log.topics, data: log.data });
-    } catch (error) {
-      addFinding(findings, "error", "CONTROLLER_ANALYTICS_EVENT_DECODE_FAILED", "controller.analyticsEvents.log", "known Controller analytics ABI", error.message);
-      throw new Error(`Controller analytics event is invalid: ${error.message}`);
-    }
+  const withdrawnVoteTokens = [];
+  for (const log of scan.logs) {
+    if (!sameAddress(log.address, manifest.contracts.controller.address) || !ANALYTICS_CONTROLLER_TOPICS.includes(log.topics[0].toLowerCase())) continue;
+    const parsed = ANALYTICS_CONTROLLER_INTERFACE.parseLog(log);
     const base = {
       block: Number(BigInt(log.blockNumber)),
       transactionHash: String(log.transactionHash).toLowerCase(),
@@ -858,19 +760,33 @@ async function readControllerAnalyticsEvents(rpc, manifest, toBlockHex, findings
         newBalance: textValue(parsed.args.newBalance),
         newTotalSupply: textValue(parsed.args.newTotalSupply),
       });
+    } else if (parsed.name === "WithdrawnVoteToken") {
+      withdrawnVoteTokens.push({
+        ...base,
+        account: String(parsed.args.account).toLowerCase(),
+        amount: textValue(parsed.args.amount),
+      });
     }
   }
   return {
-    fromBlock: Number(fromBlock),
-    toBlock: Number(toBlock),
-    chunkSize: EVENT_CHUNK_SIZE,
-    chunks,
+    ...scan.range,
     topics: ANALYTICS_CONTROLLER_TOPICS,
     snapshots,
     claims,
     rewards,
     depositedVoteTokens,
+    withdrawnVoteTokens,
   };
+}
+
+function decodeLoanEvents(scan, manifest) {
+  const decode = (topic) => logsWithTopic(scan, topic).flatMap((log) => {
+    const pool = manifest.pools.find((item) => sameAddress(item.address, log.address));
+    if (!pool) return [];
+    const { args } = ANALYTICS_POOL_INTERFACE.parseLog(log);
+    return [{ pool, log, transactionHash: log.transactionHash.toLowerCase(), block: Number(BigInt(log.blockNumber)), borrower: String(args.borrower).toLowerCase(), loanIdx: textValue(args.loanIdx), collateral: args.collateral === undefined ? undefined : BigInt(args.collateral.toString()) }];
+  });
+  return { borrows: decode(BORROW_TOPIC), repays: decode(REPAY_TOPIC) };
 }
 
 function parseAnalyticsTransaction(iface, item) {
@@ -878,66 +794,6 @@ function parseAnalyticsTransaction(iface, item) {
     return iface.parseTransaction({ data: item.raw_input });
   } catch (_error) {
     return undefined;
-  }
-}
-
-function bigintArg(args, index) {
-  const value = args[index];
-  if (value === undefined || value === null) throw new Error(`Missing ABI argument ${index}`);
-  return BigInt(value.toString());
-}
-
-function decodeTraceTransferCall(trace) {
-  if (!isPlainObject(trace) || trace.type !== "call" || !isPlainObject(trace.action)) return undefined;
-  if (trace.error || trace.action.error || !ADDRESS_RE.test(trace.action.to ?? "") || !validHex(trace.action.input)) return undefined;
-  const input = trace.action.input.toLowerCase();
-  const args = `0x${input.slice(10)}`;
-  try {
-    if (input.startsWith(`0x${TRANSFER_SELECTOR}`)) {
-      return {
-        from: String(trace.action.from).toLowerCase(),
-        to: decodeAddress(args, 0).toLowerCase(),
-        token: String(trace.action.to).toLowerCase(),
-        amount: decodeWord(args, 1),
-      };
-    }
-    if (input.startsWith(`0x${TRANSFER_FROM_SELECTOR}`)) {
-      return {
-        from: decodeAddress(args, 0).toLowerCase(),
-        to: decodeAddress(args, 1).toLowerCase(),
-        token: String(trace.action.to).toLowerCase(),
-        amount: decodeWord(args, 2),
-      };
-    }
-  } catch (_error) {
-    return undefined;
-  }
-  return undefined;
-}
-
-function decodeTraceTransfers(traceResult) {
-  if (!Array.isArray(traceResult)) throw new Error("trace_transaction returned a non-array result");
-  return traceResult.map(decodeTraceTransferCall).filter(Boolean);
-}
-
-async function readTransactionTransfers(explorer, rpc, hash, expectedTokenDecimals, budget) {
-  try {
-    const report = await readExplorerTransactionTransfers(explorer, hash, { expectedTokenDecimals, budget });
-    return { source: "vinuexplorer-token-transfers", pages: report.pages, transfers: report.transfers.map((item) => ({
-      from: item.from.hash.toLowerCase(),
-      to: item.to.hash.toLowerCase(),
-      token: item.token.address.toLowerCase(),
-      amount: BigInt(item.total.value),
-    })) };
-  } catch (explorerError) {
-    if (!rpc || typeof rpc.request !== "function") throw new Error(`Token transfer retrieval failed: ${explorerError.message}`);
-    try {
-      consumeAnalyticsBudget(budget);
-      const traceResult = await rpc.request("trace_transaction", [hash]);
-      return { source: "rpc-trace_transaction", pages: 1, transfers: decodeTraceTransfers(traceResult) };
-    } catch (traceError) {
-      throw new Error(`Token transfer retrieval failed (Explorer: ${explorerError.message}; RPC trace: ${traceError.message})`);
-    }
   }
 }
 
@@ -963,42 +819,6 @@ function decodeLpOwners(logs, manifest, findings) {
     }
   }
   return { owners, records };
-}
-
-async function readLpOwnerEvents(rpc, manifest, toBlockHex, findings) {
-  const fromBlock = BigInt(manifest.network.eventScanStartBlock);
-  const toBlock = BigInt(toBlockHex);
-  if (fromBlock > toBlock) {
-    addFinding(findings, "error", "LP_EVENT_SCAN_RANGE_INVALID", "lpEvents.range", `<= ${toBlock}`, fromBlock);
-    return { fromBlock: Number(fromBlock), toBlock: Number(toBlock), chunkSize: EVENT_CHUNK_SIZE, chunks: 0, records: 0, owners: new Map() };
-  }
-
-  const logs = [];
-  let chunks = 0;
-  for (let start = fromBlock; start <= toBlock; start += BigInt(EVENT_CHUNK_SIZE)) {
-    chunks += 1;
-    if (chunks > MAX_EVENT_CHUNKS) {
-      addFinding(findings, "error", "LP_EVENT_SCAN_CAP_EXCEEDED", "lpEvents.chunks", `<= ${MAX_EVENT_CHUNKS}`, chunks);
-      break;
-    }
-    const end = start + BigInt(EVENT_CHUNK_SIZE - 1) < toBlock ? start + BigInt(EVENT_CHUNK_SIZE - 1) : toBlock;
-    const result = await rpc.request("eth_getLogs", [{
-      address: manifest.pools.map((pool) => pool.address),
-      fromBlock: blockTag(start.toString()),
-      toBlock: blockTag(end.toString()),
-      topics: [ADD_LIQUIDITY_TOPIC],
-    }]);
-    if (!Array.isArray(result)) throw new Error("eth_getLogs returned a non-array LP event response");
-    logs.push(...result);
-  }
-  return {
-    fromBlock: Number(fromBlock),
-    toBlock: Number(toBlock),
-    chunkSize: EVENT_CHUNK_SIZE,
-    chunks,
-    topic: ADD_LIQUIDITY_TOPIC,
-    ...decodeLpOwners(logs, manifest, findings),
-  };
 }
 
 function lpEntitlement(totalLiquidity, minLiquidity, totalLpShares, currentShares) {
@@ -1035,8 +855,8 @@ async function simulateLpExit(rpc, owner, poolAddress, currentShares, earliestRe
   }
 }
 
-async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, toBlockHex, findings) {
-  const eventReport = await readLpOwnerEvents(rpc, manifest, toBlockHex, findings);
+async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, scan, findings) {
+  const eventReport = { ...scan.range, topic: ADD_LIQUIDITY_TOPIC, ...decodeLpOwners(logsWithTopic(scan, ADD_LIQUIDITY_TOPIC), manifest, findings) };
   const reportsByAddress = new Map(poolReports.map((pool) => [pool.address.toLowerCase(), pool]));
   const byPool = [];
   const historicalOwnerSet = new Set();
@@ -1271,9 +1091,9 @@ function stringMap(map) {
   return Object.fromEntries([...map.entries()].map(([key, value]) => [key, value.toString()]));
 }
 
-function tokenKey(manifest, address) {
-  const token = Object.entries(manifest.tokens).find(([, item]) => sameAddress(item.address, address));
-  return token ? token[0] : String(address).toLowerCase();
+// The sum of the amounts, of one token or of all.
+function total(items, token) {
+  return items.reduce((sum, item) => (token === undefined || sameAddress(item.token, token) ? sum + BigInt(item.amount) : sum), 0n);
 }
 
 function analyticsSource(manifest, block, retrievedAt) {
@@ -1285,22 +1105,20 @@ function analyticsSource(manifest, block, retrievedAt) {
     // Keep an unavailable report serializable without echoing an invalid URL.
   }
   return {
-    api: "VinuExplorer v2 address transaction index",
+    api: "VinuChain RPC logs and state, VinuExplorer v2 transaction lists",
     apiBaseUrl,
     endpoints: [
       "/blocks/{number}",
       "/addresses/{address}/transactions",
-      "/transactions/{hash}/token-transfers",
     ],
     retrievedAt,
     retrievalBlock,
     retrievalBlockHash: block.hash,
     fixedAddresses: [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)],
     assumptions: [
-      "Address pages were schema-validated and exhausted through the resolved retrieval block.",
-      "Only successful transactions are used for calldata analytics; failed transactions, confirmed by their receipts, remain explicitly counted and excluded.",
+      "Borrows, repayments, revenue and rewards come from RPC logs and state up to the retrieval block, and are checked against each other.",
+      "The Explorer is used only for the inventory: the number of transactions per address, failed ones, and calls other than borrow and repay.",
       "Integer token amounts retain the token contract decimals from the RPC manifest; no cross-token TVL conversion is implied.",
-      "RPC state, receipts, bounded logs, and eth_call values remain authoritative for on-chain balances and current loan state.",
     ],
     bounds: {
       maxPagesPerAddress: EXPLORER_MAX_PAGES,
@@ -1323,18 +1141,6 @@ function unavailableAnalytics(manifest, block, retrievedAt, reason) {
   };
 }
 
-function transferTotal(transfers, predicate) {
-  return transfers.reduce((sum, transfer) => (predicate(transfer) ? sum + transfer.amount : sum), 0n);
-}
-
-function successfulExplorerTransactions(inventory) {
-  return inventory.transactions.filter((item) => item.result.toLowerCase() === "success");
-}
-
-function receiptLogsFor(receipt, address, topic) {
-  return (receipt.logs ?? []).filter((log) => sameAddress(log.address, address) && String(log.topics?.[0]).toLowerCase() === topic.toLowerCase());
-}
-
 async function readReceipt(rpc, hash, budget) {
   consumeAnalyticsBudget(budget);
   const receipt = await rpc.request("eth_getTransactionReceipt", [hash]);
@@ -1343,67 +1149,147 @@ async function readReceipt(rpc, hash, budget) {
   return receipt;
 }
 
-function parseBorrowLog(receipt, poolAddress, hash) {
-  const logs = receiptLogsFor(receipt, poolAddress, BORROW_TOPIC);
-  if (logs.length !== 1) throw new Error(`Expected one Borrow event for ${hash}, found ${logs.length}`);
-  const parsed = ANALYTICS_POOL_INTERFACE.parseLog({ topics: logs[0].topics, data: logs[0].data });
-  return {
-    borrower: String(parsed.args.borrower).toLowerCase(),
-    loanIdx: textValue(parsed.args.loanIdx),
-    collateral: bigintArg(parsed.args, 2),
-    loanAmount: bigintArg(parsed.args, 3),
-    repaymentAmount: bigintArg(parsed.args, 4),
-  };
+function decodeTransfers(logs) {
+  return logs.filter((log) => String(log.topics?.[0]).toLowerCase() === TRANSFER_TOPIC && log.topics.length === 3).map((log) => {
+    const { from, to, value } = TRANSFER_INTERFACE.parseLog(log).args;
+    return { id: logId(log), transactionHash: log.transactionHash.toLowerCase(), block: Number(BigInt(log.blockNumber)), token: log.address.toLowerCase(), from: from.toLowerCase(), to: to.toLowerCase(), amount: BigInt(value.toString()) };
+  });
 }
 
-function parseControllerEventFromReceipt(receipt, address, name) {
-  const topic = ANALYTICS_CONTROLLER_INTERFACE.getEventTopic(name);
-  const logs = receiptLogsFor(receipt, address, topic);
-  if (logs.length !== 1) throw new Error(`Expected one ${name} event, found ${logs.length}`);
-  return ANALYTICS_CONTROLLER_INTERFACE.parseLog({ topics: logs[0].topics, data: logs[0].data });
+// Loans in the contract's state show whether any event is missing.
+function checkLoanRecords(findings, code, scope, loans, events) {
+  const list = (items) => items.map((item) => item.loanIdx).sort((left, right) => Number(left) - Number(right)).join(",") || "none";
+  if (list(events) === list(loans)) return;
+  addFinding(findings, "error", code, scope, `loans ${list(loans)}`, `loans ${list(events)}`);
+  throw new Error(`Events do not match the loans: ${scope}`);
 }
 
-function mapPoolTransactionCounts(manifest, inventories) {
-  const counts = new Map(manifest.pools.map((pool) => [pool.address.toLowerCase(), { borrow: 0, repay: 0, other: 0 }]));
-  for (const [address, inventory] of inventories.entries()) {
-    const count = counts.get(address);
-    if (!count) continue;
-    for (const item of successfulExplorerTransactions(inventory)) {
-      const parsed = parseAnalyticsTransaction(ANALYTICS_POOL_INTERFACE, item);
-      if (!parsed) {
-        count.other += 1;
-      } else if (parsed.name === "borrow") {
-        count.borrow += 1;
-      } else if (parsed.name === "repay") {
-        count.repay += 1;
-      } else {
-        count.other += 1;
-      }
+// borrow() emits, in this order: the collateral sent to the pool, the fee sent to
+// the Controller, the loan, and then its Borrow event. So the last collateral sent to
+// the pool before the event belongs to it, also when a transaction has more borrows.
+function borrowTransfers(receipt, borrow, collateralToken, controller) {
+  const end = receipt.logs.findIndex((log) => logId(log) === logId(borrow.log));
+  if (end < 0) throw new Error(`Receipt of ${borrow.transactionHash} has no Borrow event with log index ${borrow.log.logIndex}`);
+  const transfers = decodeTransfers(receipt.logs.slice(0, end).filter((log) => sameAddress(log.address, collateralToken)));
+  const inputIndex = transfers.findLastIndex((item) => sameAddress(item.to, borrow.pool.address));
+  const fees = transfers.slice(inputIndex + 1).filter((item) => sameAddress(item.from, borrow.pool.address) && sameAddress(item.to, controller));
+  return { input: transfers[inputIndex]?.amount ?? 0n, fees };
+}
+
+async function readBorrowRecords(rpc, manifest, borrows, findings, budget) {
+  const receipts = new Map();
+  const records = [];
+  const feeTransfers = [];
+  for (const borrow of borrows) {
+    const { pool, transactionHash } = borrow;
+    if (!receipts.has(transactionHash)) receipts.set(transactionHash, await readReceipt(rpc, transactionHash, budget));
+    const { input, fees } = borrowTransfers(receipts.get(transactionHash), borrow, manifest.tokens[pool.collateralToken].address, manifest.contracts.controller.address);
+    const fee = input - borrow.collateral;
+    const sent = fees.reduce((sum, item) => sum + item.amount, 0n);
+    if (fee < 0n) {
+      addFinding(findings, "error", "ANALYTICS_BORROW_INPUT_MISMATCH", `${pool.id}.${transactionHash}.input`, `>= ${borrow.collateral}`, input);
+      throw new Error(`Borrow collateral input transfer mismatch for ${transactionHash}`);
     }
+    if (sent !== fee) {
+      addFinding(findings, "error", "ANALYTICS_BORROW_FEE_TRANSFER_MISMATCH", `${pool.id}.${transactionHash}.fee`, fee, sent);
+      throw new Error(`Borrow fee transfer mismatch for ${transactionHash}`);
+    }
+    feeTransfers.push(...fees);
+    records.push({
+      pool: pool.id,
+      transactionHash,
+      block: borrow.block,
+      borrower: borrow.borrower,
+      loanIdx: borrow.loanIdx,
+      inputCollateral: input.toString(),
+      collateralPledge: borrow.collateral.toString(),
+      fee: fee.toString(),
+      controllerTransfer: sent.toString(),
+      transferSource: "rpc-receipt",
+    });
   }
-  return counts;
+  return { records, feeTransfers };
 }
 
-async function readRewardSupply(rpc, controller, callTag, controllerTransactions, controllerEvents, rewardSupplyDeposits) {
+async function readRewardSupply(rpc, controller, callTag) {
   try {
-    return { value: decodeWord(await rpc.call(controller, "rewardSupply()", [], callTag, isMissingTrieNode)).toString(), source: `eth_call:${callTag}` };
-  } catch (primaryError) {
-    if (!(primaryError instanceof RpcError)) throw primaryError;
-    // Some RPC nodes cannot serve a historical trie node for this one getter,
-    // even while the rest of the snapshot reads succeed. Derive zero only
-    // from the immutable constructor default plus an exhausted transaction
-    // index proving that no supply deposit or non-zero Reward event exists.
-    const hasSupplyDeposit = rewardSupplyDeposits.length > 0 || controllerTransactions.some((item) => parseAnalyticsTransaction(ANALYTICS_CONTROLLER_INTERFACE, item)?.name === "depositRewardSupply");
-    const hasRewardDistribution = controllerEvents.rewards.some((event) => BigInt(event.amount) !== 0n);
-    if (!hasSupplyDeposit && !hasRewardDistribution) {
-      return {
-        value: "0",
-        source: "derived:Controller constructor default plus exhaustive successful transaction/event inventory",
-        unavailablePrimaryRead: primaryError.message,
-      };
-    }
-    throw new Error(`Controller rewardSupply() unavailable: ${primaryError.message}`);
+    return { value: decodeWord(await rpc.call(controller, "rewardSupply()", [], callTag, isMissingTrieNode)), source: `eth_call:${callTag}` };
+  } catch (error) {
+    // Some RPC nodes cannot serve a historical trie node for this one getter, even
+    // while the other reads succeed. The caller then derives the value.
+    if (!(error instanceof RpcError)) throw error;
+    return { unavailable: error.message };
   }
+}
+
+// Finds the source of every token transfer to and from the Controller. depositRevenue
+// and depositRewardSupply emit no event, but the Controller's own accounts give the
+// total of each. What is left are plain transfers, which it never counts.
+async function readControllerFlows(rpc, manifest, toBlockHex, { voteToken, accounts, rewardSupply, rewardEventTotal }, controllerEvents, feeTransfers, findings, budget) {
+  const controller = manifest.contracts.controller.address;
+  const address = accounts.map((account) => account.address);
+  const topic = `0x${controller.slice(2).toLowerCase().padStart(64, "0")}`;
+  const scan = async (topics) => decodeTransfers((await scanLogs(rpc, manifest, toBlockHex, { address, topics }, budget)).logs).filter((item) => item.amount > 0n);
+  const incoming = await scan([[TRANSFER_TOPIC], null, [topic]]);
+  const outgoing = await scan([[TRANSFER_TOPIC], [topic]]);
+  for (const { key, address: token, balance } of accounts) {
+    const net = total(incoming, token) - total(outgoing, token);
+    if (net !== balance) {
+      addFinding(findings, "error", "ANALYTICS_CONTROLLER_TRANSFERS_MISMATCH", `controller.${key}.balance`, balance, net);
+      throw new Error(`Transfer logs do not add up to the Controller's ${key} balance`);
+    }
+  }
+
+  // Removes and returns the transfer of a call that emitted an event.
+  const take = (transfers, { transactionHash, token, account, amount }, side) => {
+    const index = transfers.findIndex((item) => item.transactionHash === transactionHash && sameAddress(item.token, token) && sameAddress(item[side], account) && item.amount === BigInt(amount));
+    return index < 0 ? undefined : transfers.splice(index, 1)[0];
+  };
+  const fees = new Set(feeTransfers.map((item) => item.id));
+  const rest = incoming.filter((item) => !fees.has(item.id));
+  const collections = [];
+  for (const event of controllerEvents.depositedVoteTokens) {
+    // collectReward(true) credits vote tokens that the Controller already holds.
+    if (BigInt(event.amount) > 0n && !take(rest, { ...event, token: voteToken }, "from")) collections.push({ ...event, mode: "deposit" });
+  }
+  for (const claim of controllerEvents.claims) take(outgoing, claim, "to");
+  for (const event of controllerEvents.withdrawnVoteTokens) take(outgoing, { ...event, token: voteToken }, "to");
+  for (const item of outgoing) {
+    if (!sameAddress(item.token, voteToken)) throw new Error(`Controller transfer ${item.id} has no known reason`);
+    collections.push({ ...item, mode: "withdraw" });
+  }
+
+  const flows = { byToken: new Map(), collections, deposits: [], supplied: 0n };
+  for (const account of accounts) {
+    const transfers = rest.filter((item) => sameAddress(item.token, account.address));
+    // When liquidity is added to a pool without shares, the pool sends what was left
+    // in it to the Controller as revenue: exactly its minimum liquidity. Any other
+    // transfer from a pool is no revenue. A repay can send collateral to any address.
+    const poolOf = (item) => manifest.pools.find((pool) => sameAddress(pool.address, item.from));
+    const isRemainder = (item) => sameAddress(manifest.tokens[poolOf(item).loanToken].address, item.token) && item.amount === BigInt(poolOf(item).config.minLiquidity);
+    const fromPools = transfers.filter(poolOf);
+    const poolRemainders = total(fromPools.filter(isRemainder));
+    const open = transfers.filter((item) => !poolOf(item));
+    const received = total(open);
+    const directRevenue = account.grossRevenue - account.borrowFees - poolRemainders;
+    let supplied = 0n;
+    if (sameAddress(account.address, voteToken)) {
+      supplied = (rewardSupply ?? 0n) + rewardEventTotal;
+      if (rewardSupply === undefined && received !== directRevenue) throw new Error("rewardSupply() is unavailable, and the Controller received vote tokens that may belong to it");
+      flows.supplied = supplied;
+    }
+    const plain = received - directRevenue - supplied;
+    if (directRevenue < 0n || plain < 0n) {
+      addFinding(findings, "error", "ANALYTICS_REVENUE_MISMATCH", `fees.${account.key}.grossRevenue`, `${account.borrowFees + poolRemainders} to ${account.borrowFees + poolRemainders + received - supplied}`, account.grossRevenue);
+      throw new Error(`Controller revenue does not match the transfers it received in ${account.key}`);
+    }
+    // The totals are certain. A single transfer is, when only one method was used.
+    const used = Object.entries({ depositRevenue: directRevenue, depositRewardSupply: supplied, transfer: plain }).filter(([, amount]) => amount > 0n);
+    const method = used.length === 1 ? used[0][0] : "unresolved";
+    flows.deposits.push(...open.map((item) => ({ ...item, method })), ...fromPools.map((item) => ({ ...item, method: isRemainder(item) ? "poolRemainder" : "transfer" })));
+    flows.byToken.set(account.address, { directRevenue, poolRemainders, otherTransfers: plain + total(fromPools) - poolRemainders });
+  }
+  return flows;
 }
 
 function buildLiquidityAnalytics(manifest, poolReports) {
@@ -1486,198 +1372,98 @@ async function settleTransactions(rpc, transactions, retrievalBlock, budget) {
   return settled;
 }
 
-// When liquidity is added to a pool without shares, the pool sends what was left in
-// it to the Controller as revenue: exactly its minimum liquidity. Its receipt is the
-// only record of that. Any other amount from a pool has no known reason.
-async function readPoolRemainders(rpc, manifest, inventories, token, budget) {
-  const controller = manifest.contracts.controller.address;
-  let total = 0n;
-  for (const pool of manifest.pools) {
-    if (!sameAddress(manifest.tokens[pool.loanToken].address, token)) continue;
-    for (const item of successfulExplorerTransactions(inventories.get(pool.address.toLowerCase()))) {
-      const receipt = await readReceipt(rpc, item.hash, budget);
-      for (const log of receiptLogsFor(receipt, token, TRANSFER_TOPIC)) {
-        const { from, to, value } = TRANSFER_INTERFACE.parseLog(log).args;
-        const remainder = BigInt(value.toString());
-        if (sameAddress(from, pool.address) && sameAddress(to, controller) && remainder === BigInt(pool.config.minLiquidity)) total += remainder;
-      }
-    }
-  }
-  return total;
-}
-
-async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReports, controllerState, controllerEvents, lpPositions, findings, budget = createAnalyticsBudget()) {
+async function readAnalytics(rpc, manifest, block, callTag, poolReports, controllerState, controllerEvents, loanEvents, lpPositions, findings, budget = createAnalyticsBudget()) {
   const retrievedAt = new Date().toISOString();
   const source = analyticsSource(manifest, block, retrievedAt);
-  const addresses = [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)];
-  const { retrievalBlock } = source;
-  await assertExplorerIndexed(explorer, block, retrievalBlock, budget);
-  const inventories = new Map();
-  for (const address of addresses) {
-    const inventory = await readExplorerAddressTransactions(explorer, address, { budget });
-    inventory.transactions = await settleTransactions(rpc, inventory.transactions, retrievalBlock, budget);
-    // Every address is a contract, so at least its creation must be listed.
-    if (!inventory.transactions.length) throw new Error(`Explorer lists no transactions for ${address}`);
-    inventories.set(address.toLowerCase(), inventory);
+  const controller = manifest.contracts.controller.address;
+  for (const pool of poolReports) {
+    const inPool = (items) => items.filter((item) => item.pool.id === pool.id);
+    checkLoanRecords(findings, "ANALYTICS_BORROW_RECORDS_MISMATCH", `${pool.id}.borrowRecords`, pool.loans.records, inPool(loanEvents.borrows));
+    checkLoanRecords(findings, "ANALYTICS_REPAY_RECORDS_MISMATCH", `${pool.id}.repayRecords`, pool.loans.records.filter((loan) => loan.repaid), inPool(loanEvents.repays));
   }
-  const controllerInventory = inventories.get(manifest.contracts.controller.address.toLowerCase());
-  const controllerTransactions = successfulExplorerTransactions(controllerInventory);
-  const poolTransactionCounts = mapPoolTransactionCounts(manifest, inventories);
-  const feeByToken = new Map();
-  const controllerFeeTransfersByToken = new Map();
-  const borrowRecords = [];
-  const controllerActions = [];
-  const expectedTokenDecimals = new Map(Object.values(manifest.tokens).map((token) => [token.address.toLowerCase(), token.decimals]));
+  const { records: borrowRecords, feeTransfers } = await readBorrowRecords(rpc, manifest, loanEvents.borrows, findings, budget);
 
-  for (const pool of manifest.pools) {
-    const inventory = inventories.get(pool.address.toLowerCase());
-    for (const item of successfulExplorerTransactions(inventory)) {
-      const parsed = parseAnalyticsTransaction(ANALYTICS_POOL_INTERFACE, item);
-      if (!parsed || parsed.name !== "borrow") continue;
-      const sendAmount = bigintArg(parsed.args, 1);
-      const receipt = await readReceipt(rpc, item.hash, budget);
-      const borrow = parseBorrowLog(receipt, pool.address, item.hash);
-      const transfers = await readTransactionTransfers(explorer, rpc, item.hash, expectedTokenDecimals, budget);
-      // borrow's _sendAmount is the collateral token sent by the borrower;
-      // the loan token is the asset sent back by the pool.
-      const feeToken = manifest.tokens[pool.collateralToken].address.toLowerCase();
-      const controllerAddress = manifest.contracts.controller.address.toLowerCase();
-      const incoming = transferTotal(transfers.transfers, (transfer) => sameAddress(transfer.token, feeToken) && sameAddress(transfer.from, borrow.borrower) && sameAddress(transfer.to, pool.address));
-      const fee = sendAmount - borrow.collateral;
-      if (fee < 0n) throw new Error(`Borrow input is below collateral pledge for ${item.hash}`);
-      const controllerTransfer = transferTotal(transfers.transfers, (transfer) => sameAddress(transfer.token, feeToken) && sameAddress(transfer.from, pool.address) && sameAddress(transfer.to, controllerAddress));
-      if (incoming !== sendAmount) {
-        addFinding(findings, "error", "ANALYTICS_BORROW_INPUT_MISMATCH", `${pool.id}.${item.hash}.input`, sendAmount, incoming);
-        throw new Error(`Borrow collateral input transfer mismatch for ${item.hash}`);
-      }
-      if (controllerTransfer !== fee) {
-        addFinding(findings, "error", "ANALYTICS_BORROW_FEE_TRANSFER_MISMATCH", `${pool.id}.${item.hash}.fee`, fee, controllerTransfer);
-        throw new Error(`Borrow fee transfer mismatch for ${item.hash}`);
-      }
-      addBigInt(feeByToken, feeToken, fee);
-      addBigInt(controllerFeeTransfersByToken, feeToken, controllerTransfer);
-      borrowRecords.push({
-        pool: pool.id,
-        transactionHash: item.hash.toLowerCase(),
-        block: item.block_number,
-        borrower: borrow.borrower,
-        loanIdx: borrow.loanIdx,
-        inputCollateral: sendAmount.toString(),
-        collateralPledge: borrow.collateral.toString(),
-        fee: fee.toString(),
-        controllerTransfer: controllerTransfer.toString(),
-        transferSource: transfers.source,
-      });
-    }
-    const expectedLoans = poolReports.find((item) => item.id === pool.id).loans.records.map((loan) => loan.loanIdx).join(",");
-    const recordedLoans = borrowRecords.filter((item) => item.pool === pool.id).map((item) => item.loanIdx).sort((left, right) => Number(left) - Number(right)).join(",");
-    if (recordedLoans !== expectedLoans) {
-      addFinding(findings, "error", "ANALYTICS_BORROW_RECORDS_MISMATCH", `${pool.id}.borrowRecords`, `loans ${expectedLoans || "none"}`, `loans ${recordedLoans || "none"}`);
-      throw new Error(`Borrow transactions do not match the loans of ${pool.id}`);
-    }
+  const { voteToken } = controllerState.constructor;
+  const rewardEventTotal = total(controllerEvents.rewards);
+  const rewardSupplyRead = await readRewardSupply(rpc, controller, callTag);
+  const snapshotRevenue = controllerEvents.snapshots.map((item) => ({ token: item.token, amount: item.collectedRevenue }));
+  const accounts = Object.entries(manifest.tokens).map(([key, token]) => {
+    const snapshots = total(snapshotRevenue, token.address);
+    const currentRevenue = BigInt(controllerState.revenue[key].currentRevenue);
+    return {
+      key,
+      address: token.address.toLowerCase(),
+      balance: BigInt(controllerState.revenue[key].balance),
+      snapshots,
+      currentRevenue,
+      grossRevenue: snapshots + currentRevenue,
+      borrowFees: total(feeTransfers, token.address),
+      claimed: total(controllerEvents.claims, token.address),
+      votes: sameAddress(token.address, voteToken) ? total(controllerEvents.depositedVoteTokens) - total(controllerEvents.withdrawnVoteTokens) : 0n,
+    };
+  });
+  // Borrow fees and vote deposits have events. When they explain the revenue and the
+  // balance of every token, and no reward was ever paid in or out, there is nothing
+  // else to find. Only otherwise are the transfers of the Controller read.
+  const explained = rewardEventTotal === 0n && (rewardSupplyRead.value ?? 0n) === 0n
+    && accounts.every((item) => item.grossRevenue === item.borrowFees && item.balance === item.grossRevenue - item.claimed + item.votes);
+  const flows = explained
+    ? { byToken: new Map(), collections: [], deposits: [], supplied: 0n }
+    : await readControllerFlows(rpc, manifest, block.number, { voteToken, accounts, rewardSupply: rewardSupplyRead.value, rewardEventTotal }, controllerEvents, feeTransfers, findings, budget);
+
+  // Without rewardSupply(), both proofs above leave nothing for it.
+  const rewardSupply = rewardSupplyRead.value ?? 0n;
+  const { supplied } = flows;
+  const collected = total(flows.collections);
+  if (collected > rewardEventTotal) {
+    addFinding(findings, "error", "ANALYTICS_REWARD_COLLECTIONS_MISMATCH", "rewards.collections", `<= ${rewardEventTotal}`, collected);
+    throw new Error("More rewards were collected than the Reward events gave out");
   }
-
-  const rewardSupplyDeposits = [];
-  const rewardCollections = [];
-  const directRevenueByToken = new Map();
-  for (const item of controllerTransactions) {
-    const parsed = parseAnalyticsTransaction(ANALYTICS_CONTROLLER_INTERFACE, item);
-    if (!parsed) continue;
-    if (!["depositRewardSupply", "collectReward", "depositRevenue"].includes(parsed.name)) continue;
-    const receipt = await readReceipt(rpc, item.hash, budget);
-    const transfers = await readTransactionTransfers(explorer, rpc, item.hash, expectedTokenDecimals, budget);
-    controllerActions.push({ transactionHash: item.hash.toLowerCase(), block: item.block_number, method: parsed.name });
-    if (parsed.name === "depositRewardSupply") {
-      const amount = bigintArg(parsed.args, 0);
-      const incoming = transferTotal(transfers.transfers, (transfer) => sameAddress(transfer.token, controllerState.voteToken) && sameAddress(transfer.from, item.from.hash) && sameAddress(transfer.to, manifest.contracts.controller.address));
-      if (incoming !== amount) throw new Error(`Reward supply deposit transfer mismatch for ${item.hash}`);
-      rewardSupplyDeposits.push({ transactionHash: item.hash.toLowerCase(), amount: amount.toString() });
-    } else if (parsed.name === "collectReward") {
-      const deposit = Boolean(parsed.args[0]);
-      const outgoing = transferTotal(transfers.transfers, (transfer) => sameAddress(transfer.token, controllerState.voteToken) && sameAddress(transfer.from, manifest.contracts.controller.address) && sameAddress(transfer.to, item.from.hash));
-      if (deposit) {
-        let eventAmount;
-        try {
-          const event = parseControllerEventFromReceipt(receipt, manifest.contracts.controller.address, "DepositedVoteToken");
-          eventAmount = bigintArg(event.args, 1);
-        } catch (_error) {
-          eventAmount = undefined;
-        }
-        if (eventAmount === undefined || outgoing !== 0n) throw new Error(`Reward collection deposit could not be proven for ${item.hash}`);
-        rewardCollections.push({ transactionHash: item.hash.toLowerCase(), mode: "deposit", amount: eventAmount.toString() });
-      } else {
-        if (outgoing === 0n) throw new Error(`Reward collection transfer could not be proven for ${item.hash}`);
-        rewardCollections.push({ transactionHash: item.hash.toLowerCase(), mode: "withdraw", amount: outgoing.toString() });
-      }
-    } else {
-      const token = String(parsed.args[0]).toLowerCase();
-      const amount = bigintArg(parsed.args, 1);
-      const incoming = transferTotal(transfers.transfers, (transfer) => sameAddress(transfer.token, token) && sameAddress(transfer.from, item.from.hash) && sameAddress(transfer.to, manifest.contracts.controller.address));
-      if (incoming !== amount) throw new Error(`Controller revenue transfer mismatch for ${item.hash}`);
-      addBigInt(directRevenueByToken, token, amount);
-    }
-  }
-
-  const rewardSupplyRead = await readRewardSupply(rpc, manifest.contracts.controller.address, callTag, controllerTransactions, controllerEvents, rewardSupplyDeposits);
-  const rewardSupply = rewardSupplyRead.value;
-  const snapshotCollectedByToken = new Map();
-  for (const snapshot of controllerEvents.snapshots) addBigInt(snapshotCollectedByToken, snapshot.token, BigInt(snapshot.collectedRevenue));
-  const claimedByToken = new Map();
-  for (const claim of controllerEvents.claims) addBigInt(claimedByToken, claim.token, BigInt(claim.amount));
-  const rewardEventTotal = controllerEvents.rewards.reduce((sum, event) => sum + BigInt(event.amount), 0n);
+  const deposits = (...methods) => flows.deposits.filter((item) => methods.includes(item.method));
+  const supplyUnresolved = supplied > 0n && deposits("depositRewardSupply").length === 0;
   const rewards = {
     status: "AVAILABLE",
-    rewardSupply,
-    rewardSupplySource: rewardSupplyRead.source,
-    ...(rewardSupplyRead.unavailablePrimaryRead ? { rewardSupplyReadNote: rewardSupplyRead.unavailablePrimaryRead } : {}),
-    supplyDeposits: { transactions: rewardSupplyDeposits.length, total: rewardSupplyDeposits.reduce((sum, item) => sum + BigInt(item.amount), 0n).toString(), records: rewardSupplyDeposits },
-    collections: { transactions: rewardCollections.length, total: rewardCollections.reduce((sum, item) => sum + BigInt(item.amount), 0n).toString(), records: rewardCollections },
+    rewardSupply: rewardSupply.toString(),
+    rewardSupplySource: rewardSupplyRead.source ?? "derived:the Controller's transfers and balance leave nothing for it",
+    ...(rewardSupplyRead.unavailable ? { rewardSupplyReadNote: rewardSupplyRead.unavailable } : {}),
+    supplyDeposits: { transactions: supplyUnresolved ? null : deposits("depositRewardSupply").length, total: supplied.toString(), records: deposits("depositRewardSupply").map((item) => ({ transactionHash: item.transactionHash, amount: item.amount.toString() })) },
+    collections: { transactions: flows.collections.length, total: collected.toString(), records: flows.collections.map((item) => ({ transactionHash: item.transactionHash, mode: item.mode, amount: item.amount.toString() })) },
     rewardEvents: { transactions: controllerEvents.rewards.length, total: rewardEventTotal.toString() },
-    proof: rewardSupply === "0" && rewardSupplyDeposits.length === 0 && rewardCollections.length === 0 && rewardEventTotal === 0n
+    proof: rewardSupply === 0n && supplied === 0n && collected === 0n && rewardEventTotal === 0n
       ? "Current reward supply, reward deposits, collections, and Reward event amounts are all exactly zero at the resolved block."
       : undefined,
   };
+  // "unresolved" transfers are deposits of revenue or of rewards, or plain transfers.
+  // Only their totals are known, from the Controller's accounts.
+  const controllerActions = [
+    ...flows.collections.map((item) => ({ ...item, method: "collectReward", token: voteToken.toLowerCase() })),
+    ...deposits("depositRevenue", "depositRewardSupply", "unresolved"),
+  ].sort((left, right) => left.block - right.block).map(({ transactionHash, block: actionBlock, method, token, amount }) => ({ transactionHash, block: actionBlock, method, token, amount: amount.toString() }));
 
-  const feeTokens = new Set([...Object.values(manifest.tokens).map((token) => token.address.toLowerCase()), ...feeByToken.keys(), ...directRevenueByToken.keys(), ...snapshotCollectedByToken.keys()]);
   const fees = {};
-  for (const address of feeTokens) {
-    const key = tokenKey(manifest, address);
-    const borrowFees = feeByToken.get(address) ?? 0n;
-    const controllerTransfers = controllerFeeTransfersByToken.get(address) ?? 0n;
-    const directRevenue = directRevenueByToken.get(address) ?? 0n;
-    const snapshots = snapshotCollectedByToken.get(address) ?? 0n;
-    // Anyone can deposit any token, also one that is not in the manifest.
-    const currentRevenue = BigInt(controllerState.revenue[key]?.currentRevenue ?? await readUint(rpc, manifest.contracts.controller.address, "currentRevenue(address)", [{ type: "address", value: address }], callTag));
-    const grossRevenue = snapshots + currentRevenue;
-    const poolRemainders = grossRevenue > borrowFees + directRevenue ? await readPoolRemainders(rpc, manifest, inventories, address, budget) : 0n;
-    const knownRevenue = borrowFees + directRevenue + poolRemainders;
-    if (controllerTransfers !== borrowFees) {
-      addFinding(findings, "error", "ANALYTICS_CONTROLLER_FEE_RECONCILIATION_MISMATCH", `fees.${key}.controllerTransfer`, borrowFees, controllerTransfers);
-      throw new Error(`Controller fee transfer mismatch for ${key}`);
-    }
-    if (knownRevenue > grossRevenue) {
-      addFinding(findings, "error", "ANALYTICS_REVENUE_NEGATIVE_RESIDUAL", `fees.${key}.grossRevenue`, grossRevenue, knownRevenue);
-      throw new Error(`Controller revenue residual is negative for ${key}`);
-    }
-    if (knownRevenue < grossRevenue) {
-      addFinding(findings, "error", "ANALYTICS_REVENUE_UNATTRIBUTED", `fees.${key}.grossRevenue`, knownRevenue, grossRevenue);
-      throw new Error(`Controller revenue has no known source for part of ${key}`);
-    }
+  for (const { key, address, grossRevenue, borrowFees, snapshots, currentRevenue } of accounts) {
+    const { directRevenue, poolRemainders, otherTransfers } = flows.byToken.get(address) ?? { directRevenue: 0n, poolRemainders: 0n, otherTransfers: 0n };
     fees[key] = {
       token: key,
       tokenAddress: address,
       borrowFees: borrowFees.toString(),
-      controllerFeeTransfers: controllerTransfers.toString(),
+      controllerFeeTransfers: borrowFees.toString(),
       directRevenue: directRevenue.toString(),
       poolRemainders: poolRemainders.toString(),
+      otherTransfers: otherTransfers.toString(),
       snapshotCollectedRevenue: snapshots.toString(),
       currentRevenue: currentRevenue.toString(),
       grossRevenue: grossRevenue.toString(),
-      knownRevenue: knownRevenue.toString(),
-      unattributedRevenue: (grossRevenue - knownRevenue).toString(),
+      knownRevenue: grossRevenue.toString(),
+      unattributedRevenue: "0",
       status: "AVAILABLE",
     };
   }
+  // Anyone can deposit a token of their own, which proves nothing. Such tokens are
+  // listed, but not read or checked, so they cannot make a run fail.
+  const unlistedTokens = [...new Set(controllerEvents.snapshots.map((item) => item.token))].filter((token) => !accounts.some((account) => account.address === token));
+  const claimedByToken = new Map();
+  for (const claim of controllerEvents.claims) addBigInt(claimedByToken, claim.token, BigInt(claim.amount));
 
   const portfolioByToken = new Map();
   for (const poolPosition of lpPositions.pools) {
@@ -1722,16 +1508,6 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
     status: "AVAILABLE",
     availability: "AVAILABLE",
     source,
-    inventory: {
-      addresses: [...inventories.entries()].map(([address, inventory]) => ({
-        address,
-        pages: inventory.pages,
-        transactions: inventory.transactions.length,
-        successful: successfulExplorerTransactions(inventory).length,
-        excludedFailed: inventory.transactions.length - successfulExplorerTransactions(inventory).length,
-      })),
-      totalTransactions: [...inventories.values()].reduce((sum, inventory) => sum + inventory.transactions.length, 0),
-    },
     liquidity: { status: "AVAILABLE", byLoanToken: buildLiquidityAnalytics(manifest, poolReports) },
     loans: {
       status: "AVAILABLE",
@@ -1746,17 +1522,39 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
         defaultedCollateralByPool: Object.fromEntries(poolReports.map((pool) => [pool.id, pool.loans.defaultedCollateral])),
       },
       historicalTransactions: {
-        borrow: [...poolTransactionCounts.values()].reduce((sum, count) => sum + count.borrow, 0),
-        repay: [...poolTransactionCounts.values()].reduce((sum, count) => sum + count.repay, 0),
-        byPool: Object.fromEntries([...poolTransactionCounts.entries()].map(([address, count]) => [address, count])),
+        borrow: loanEvents.borrows.length,
+        repay: loanEvents.repays.length,
+        byPool: Object.fromEntries(manifest.pools.map((pool) => [pool.address.toLowerCase(), {
+          borrow: loanEvents.borrows.filter((item) => item.pool === pool).length,
+          repay: loanEvents.repays.filter((item) => item.pool === pool).length,
+        }])),
       },
       borrowRecords,
     },
-    fees: { status: "AVAILABLE", byToken: fees, claimedByToken: stringMap(claimedByToken) },
+    fees: { status: "AVAILABLE", byToken: fees, claimedByToken: stringMap(claimedByToken), unlistedTokens: unlistedTokens.map((token) => ({ tokenAddress: token, snapshotCollectedRevenue: total(snapshotRevenue, token).toString() })) },
     rewards,
     portfolio: { status: "AVAILABLE", historicalOwners: lpPositions.historicalOwners, currentPositions: lpPositions.currentPositions, byLoanToken: portfolio, users },
     controllerActions,
   };
+}
+
+// The number of transactions per address, failed ones and other calls included. No
+// log shows these, so they come from the Explorer.
+async function readInventory(rpc, explorer, manifest, block, budget) {
+  const retrievalBlock = Number(BigInt(block.number));
+  await assertExplorerIndexed(explorer, block, retrievalBlock, budget);
+  const addresses = [];
+  const otherByPool = {};
+  for (const address of [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)]) {
+    const { pages, transactions } = await readExplorerAddressTransactions(explorer, address, { budget });
+    const settled = await settleTransactions(rpc, transactions, retrievalBlock, budget);
+    // Every address is a contract, so at least its creation must be listed.
+    if (!settled.length) throw new Error(`Explorer lists no transactions for ${address}`);
+    const successful = settled.filter((item) => item.result.toLowerCase() === "success");
+    addresses.push({ address: address.toLowerCase(), pages, transactions: settled.length, successful: successful.length, excludedFailed: settled.length - successful.length });
+    otherByPool[address.toLowerCase()] = successful.filter((item) => !["borrow", "repay"].includes(parseAnalyticsTransaction(ANALYTICS_POOL_INTERFACE, item)?.name)).length;
+  }
+  return { otherByPool, inventory: { addresses, totalTransactions: addresses.reduce((sum, item) => sum + item.transactions, 0) } };
 }
 
 function display(report) {
@@ -1801,17 +1599,15 @@ export {
   NEW_SUB_POOL_INTERFACE,
   NEW_SUB_POOL_TOPIC,
   buildLiquidityAnalytics,
+  decodeControllerEvents,
   decodeLpOwners,
-  decodeTraceTransfers,
+  decodeNewSubPoolEvents,
+  scanContractEvents,
   keccak256,
   loadManifest,
   lpEntitlement,
   parseAnalyticsTransaction,
-  readControllerAnalyticsEvents,
   readExplorerAddressTransactions,
-  readExplorerTransactionTransfers,
-  readLpOwnerEvents,
-  readNewSubPoolEvents,
   resolveReadTag,
   safeExplorerApiUrl,
   ExplorerClient,
@@ -1822,7 +1618,6 @@ export {
   simulateLpExit,
   unavailableAnalytics,
   validateExplorerAddressTransactionPage,
-  validateExplorerTransferPage,
   validateManifest,
 };
 
@@ -1923,28 +1718,29 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   }
   const pools = [];
   for (const pool of manifest.pools) pools.push(await readPool(rpc, pool, manifest, callTag, blockTimestamp, maxLoans, findings));
-  const events = await readNewSubPoolEvents(rpc, manifest, blockNumberHex, findings);
-  const lpPositions = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, blockNumberHex, findings);
+  const scan = await scanContractEvents(rpc, manifest, blockNumberHex);
+  const events = decodeNewSubPoolEvents(scan, manifest, findings);
+  const lpPositions = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, scan, findings);
+  const controllerAnalyticsEvents = decodeControllerEvents(scan, manifest);
   const analyticsBudget = createAnalyticsBudget(undefined, undefined, () => rpc.waitedMs);
-  let controllerAnalyticsEvents;
-  try {
-    controllerAnalyticsEvents = await readControllerAnalyticsEvents(rpc, manifest, blockNumberHex, findings, analyticsBudget);
-  } catch (error) {
-    addFinding(findings, "error", "CONTROLLER_ANALYTICS_EVENTS_UNAVAILABLE", "controller.analyticsEvents", "bounded RPC event scan", error.message);
-  }
   let analytics;
+  // A head run that did not read all of its data must not exit like a complete one.
+  const severity = args.block === undefined ? "error" : "warning";
   try {
-    if (!manifest.network.explorerApiUrl) throw new Error("Manifest does not provide network.explorerApiUrl");
-    if (!controllerAnalyticsEvents) throw new Error("Controller analytics event scan was unavailable");
-    if (args.block !== undefined) throw new Error("Explorer address transaction pages are head-indexed; exact historical analytics requires a block-indexed source");
-    const explorer = new ExplorerClient(manifest.network.explorerApiUrl, explorerOptions);
-    analytics = await readAnalytics(rpc, explorer, manifest, block, callTag, pools, controllerState, controllerAnalyticsEvents, lpPositions, findings, analyticsBudget);
+    analytics = await readAnalytics(rpc, manifest, block, callTag, pools, controllerState, controllerAnalyticsEvents, decodeLoanEvents(scan, manifest), lpPositions, findings, analyticsBudget);
   } catch (error) {
     analytics = unavailableAnalytics(manifest, block, new Date().toISOString(), error.message);
-    // A historical --block run never has analytics. A head run without them did
-    // not read all of its data, so it must not exit like a complete one.
-    const severity = args.block === undefined ? "error" : "warning";
-    addFinding(findings, severity, "ANALYTICS_UNAVAILABLE", "analytics", "complete bounded Explorer/RPC reconciliation", error.message);
+    addFinding(findings, severity, "ANALYTICS_UNAVAILABLE", "analytics", "complete RPC event reconciliation", error.message);
+  }
+  try {
+    if (args.block !== undefined) throw new Error("Explorer transaction lists are head-indexed, so a --block run has no inventory");
+    if (!manifest.network.explorerApiUrl) throw new Error("Manifest does not provide network.explorerApiUrl");
+    const { inventory, otherByPool } = await readInventory(rpc, new ExplorerClient(manifest.network.explorerApiUrl, explorerOptions), manifest, block, analyticsBudget);
+    analytics.inventory = inventory;
+    for (const [address, counts] of Object.entries(analytics.loans?.historicalTransactions.byPool ?? {})) counts.other = otherByPool[address];
+  } catch (error) {
+    analytics.inventory = { status: "UNAVAILABLE", reason: error.message };
+    addFinding(findings, severity, "ANALYTICS_INVENTORY_UNAVAILABLE", "analytics.inventory", "complete Explorer transaction lists", error.message);
   }
   rpc.assertReadable();
   const knownRiskCodes = new Set(findings.filter((finding) => finding.severity === "warning").map((finding) => finding.code));

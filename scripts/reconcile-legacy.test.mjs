@@ -3,32 +3,27 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  ADD_LIQUIDITY_TOPIC,
   ANALYTICS_CONTROLLER_INTERFACE,
   ANALYTICS_POOL_INTERFACE,
   createAnalyticsBudget,
   LP_INTERFACE,
   NEW_SUB_POOL_INTERFACE,
-  NEW_SUB_POOL_TOPIC,
   buildLiquidityAnalytics,
+  decodeControllerEvents,
   decodeLpOwners,
-  decodeTraceTransfers,
+  decodeNewSubPoolEvents,
   keccak256,
   loadManifest,
   lpEntitlement,
   parseAnalyticsTransaction,
-  readControllerAnalyticsEvents,
   readExplorerAddressTransactions,
-  readExplorerTransactionTransfers,
-  readLpOwnerEvents,
-  readNewSubPoolEvents,
   resolveReadTag,
   safeExplorerApiUrl,
   safeRpcOrigin,
+  scanContractEvents,
   simulateLpExit,
   unavailableAnalytics,
   validateExplorerAddressTransactionPage,
-  validateExplorerTransferPage,
   validateManifest,
 } from "./reconcile-legacy.mjs";
 
@@ -101,7 +96,7 @@ assert.equal(liquidityAnalytics[0].availableLiquidity, "400");
 assert.equal(liquidityAnalytics[0].committedLiquidity, "300");
 assert.equal(liquidityAnalytics[0].utilizationBps, "4285");
 
-const eventLogs = manifest.pools.map((pool) => {
+const eventLogs = manifest.pools.map((pool, index) => {
   const encoded = NEW_SUB_POOL_INTERFACE.encodeEventLog(NEW_SUB_POOL_INTERFACE.getEvent("NewSubPool"), [
     manifest.tokens[pool.loanToken].address,
     manifest.tokens[pool.collateralToken].address,
@@ -119,7 +114,9 @@ const eventLogs = manifest.pools.map((pool) => {
   return {
     address: pool.address,
     blockNumber: `0x${pool.creationBlock.toString(16)}`,
+    blockHash: `0x${"22".repeat(32)}`,
     transactionHash: pool.creationTxHash,
+    logIndex: `0x${index.toString(16)}`,
     topics: encoded.topics,
     data: encoded.data,
   };
@@ -138,34 +135,28 @@ const foreignEncoded = NEW_SUB_POOL_INTERFACE.encodeEventLog(NEW_SUB_POOL_INTERF
   "0x00000000000000000000000000000000000000ff",
   manifest.pools[0].config.rewardCoefficient,
 ]);
-const foreignControllerLog = { ...eventLogs[0], address: "0x0000000000000000000000000000000000000001", topics: foreignEncoded.topics, data: foreignEncoded.data };
-const unexpectedControllerLog = { ...eventLogs[0], address: "0x0000000000000000000000000000000000000002" };
-const eventRequests = [];
-const eventFindings = [];
-const fakeRpc = {
+// Another contract's pool that names its own controller is not one of ours.
+const foreignControllerLog = { ...eventLogs[0], logIndex: "0x63", topics: foreignEncoded.topics, data: foreignEncoded.data };
+const inRange = ({ blockNumber }, { fromBlock, toBlock }) => BigInt(blockNumber) >= BigInt(fromBlock) && BigInt(blockNumber) <= BigInt(toBlock);
+const scanOf = (answer, requests = []) => scanContractEvents({
   async request(method, params) {
     assert.equal(method, "eth_getLogs");
-    eventRequests.push(params[0]);
-    return params[0].fromBlock === "0x186a0" ? [...eventLogs, foreignControllerLog] : [];
+    requests.push(params[0]);
+    return answer(params[0]);
   },
-};
-const eventReport = await readNewSubPoolEvents(fakeRpc, manifest, "0x80000", eventFindings);
+}, manifest, "0x80000");
+const eventRequests = [];
+const eventFindings = [];
+const eventReport = decodeNewSubPoolEvents(await scanOf((filter) => [...eventLogs, foreignControllerLog].filter((log) => inRange(log, filter)), eventRequests), manifest, eventFindings);
 assert.equal(eventFindings.length, 0);
 assert.equal(eventReport.records.length, 10);
 assert.equal(eventReport.chunks, 5);
-assert.deepEqual(eventRequests[0].address, manifest.pools.map((pool) => pool.address));
-assert.ok(eventRequests.every((filter) => filter.topics[0] === NEW_SUB_POOL_TOPIC));
-assert.ok(eventRequests.every((filter) => filter.toBlock !== "latest"));
-const unexpectedFindings = [];
-const unexpectedRpc = {
-  async request(method, params) {
-    assert.equal(method, "eth_getLogs");
-    return params[0].fromBlock === "0x186a0" ? [...eventLogs, foreignControllerLog, unexpectedControllerLog] : [];
-  },
-};
-const unexpectedReport = await readNewSubPoolEvents(unexpectedRpc, manifest, "0x80000", unexpectedFindings);
-assert.equal(unexpectedReport.records.length, 10);
-assert.equal(unexpectedFindings.length, 0);
+assert.deepEqual(eventRequests.map((filter) => [Number(filter.fromBlock), Number(filter.toBlock)]), [[100_000, 199_999], [200_000, 299_999], [300_000, 399_999], [400_000, 499_999], [500_000, 524_288]]);
+assert.deepEqual(eventRequests[0].address, [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)]);
+assert.equal(eventRequests[0].topics[0].length, 9);
+const incompleteFindings = [];
+decodeNewSubPoolEvents(await scanOf((filter) => [...eventLogs.slice(1), { ...eventLogs[1], logIndex: "0x62" }].filter((log) => inRange(log, filter))), manifest, incompleteFindings);
+assert.deepEqual(incompleteFindings.map((finding) => finding.code), ["DUPLICATE_NEW_SUBPOOL", "MISSING_NEW_SUBPOOL"]);
 
 const lpOwner = "0x00000000000000000000000000000000000000a1";
 const controllerEventEncoded = ANALYTICS_CONTROLLER_INTERFACE.encodeEventLog(ANALYTICS_CONTROLLER_INTERFACE.getEvent("Reward"), [
@@ -184,38 +175,26 @@ const controllerEventLog = {
   topics: controllerEventEncoded.topics,
   data: controllerEventEncoded.data,
 };
-const controllerEventRpc = {
-  async request(method, params) {
-    assert.equal(method, "eth_getLogs");
-    return params[0].fromBlock === "0x186a0" ? [controllerEventLog] : [];
-  },
-};
-const controllerEventFindings = [];
-const controllerEvents = await readControllerAnalyticsEvents(controllerEventRpc, manifest, "0x186a1", controllerEventFindings);
-assert.equal(controllerEventFindings.length, 0);
+const controllerEvents = decodeControllerEvents(await scanOf(({ fromBlock }) => (fromBlock === "0x186a0" ? [controllerEventLog] : [])), manifest);
 assert.equal(controllerEvents.rewards.length, 1);
-const foreignControllerEventFindings = [];
-await assert.rejects(
-  () => readControllerAnalyticsEvents({ request: async () => [{ ...controllerEventLog, address: "0x0000000000000000000000000000000000000001" }] }, manifest, "0x186a1", foreignControllerEventFindings),
-  /unexpected emitter/,
-);
-assert.equal(foreignControllerEventFindings[0].code, "CONTROLLER_ANALYTICS_EVENT_DECODE_FAILED");
-const malformedControllerEventFindings = [];
-await assert.rejects(
-  () => readControllerAnalyticsEvents({ request: async () => [{ ...controllerEventLog, transactionHash: "0x123" }] }, manifest, "0x186a1", malformedControllerEventFindings),
-  /transactionHash is invalid/,
-);
-assert.equal(malformedControllerEventFindings[0].code, "CONTROLLER_ANALYTICS_EVENT_DECODE_FAILED");
-await assert.rejects(
-  () => readControllerAnalyticsEvents({ request: async () => [{ ...controllerEventLog, removed: "true" }] }, manifest, "0x186a1", []),
-  /removed is invalid/,
-);
-const duplicateControllerEventFindings = [];
-await assert.rejects(
-  () => readControllerAnalyticsEvents({ request: async () => [controllerEventLog, controllerEventLog] }, manifest, "0x186a1", duplicateControllerEventFindings),
-  /returned more than once/,
-);
-assert.equal(duplicateControllerEventFindings[0].code, "CONTROLLER_ANALYTICS_EVENT_DECODE_FAILED");
+const firstRange = (...logs) => ({ fromBlock }) => (fromBlock === "0x186a0" ? logs : []);
+// A log that cannot be an answer to the request ends the run.
+for (const [change, reason] of [
+  [{ address: "0x0000000000000000000000000000000000000001" }, /Event log 0 is invalid: it has an unexpected emitter/],
+  [{ transactionHash: "0x123" }, /transactionHash is invalid/],
+  [{ blockHash: undefined }, /blockHash is invalid/],
+  [{ logIndex: "1" }, /logIndex is invalid/],
+  [{ blockNumber: "0x1869f" }, /outside the requested range/],
+  [{ blockNumber: "0x30d40" }, /outside the requested range/],
+  [{ blockNumber: 100_000 }, /blockNumber is invalid/],
+  [{ removed: true }, /it was removed/],
+  [{ removed: "true" }, /it was removed/],
+  [{ data: "0x0" }, /ABI fields are invalid/],
+  [{ topics: ["0x12"] }, /ABI fields are invalid/],
+  [{ topics: [] }, /unexpected topics/],
+  [{ topics: [`0x${"44".repeat(32)}`] }, /unexpected topics/],
+]) await assert.rejects(scanOf(firstRange({ ...controllerEventLog, ...change })), reason);
+await assert.rejects(scanOf(firstRange(controllerEventLog, controllerEventLog)), /Event log 1 is invalid: it was returned more than once/);
 
 const addEncoded = LP_INTERFACE.encodeEventLog(LP_INTERFACE.getEvent("AddLiquidity"), [
   lpOwner,
@@ -239,23 +218,6 @@ const decodedOwners = decodeLpOwners([addLog, addLog], manifest, lpDecodeFinding
 assert.equal(lpDecodeFindings.length, 0);
 assert.equal(decodedOwners.records, 2);
 assert.deepEqual([...decodedOwners.owners.get(manifest.pools[0].address.toLowerCase())], [lpOwner]);
-
-const lpRequests = [];
-const lpEventRpc = {
-  async request(method, params) {
-    assert.equal(method, "eth_getLogs");
-    lpRequests.push(params[0]);
-    return params[0].fromBlock === "0x186a0" ? [addLog] : [];
-  },
-};
-const lpEventFindings = [];
-const lpEventReport = await readLpOwnerEvents(lpEventRpc, manifest, "0x80000", lpEventFindings);
-assert.equal(lpEventFindings.length, 0);
-assert.equal(lpEventReport.records, 1);
-assert.equal(lpEventReport.chunks, 5);
-assert.ok(lpRequests.every((request) => request.topics[0] === ADD_LIQUIDITY_TOPIC));
-assert.ok(lpRequests.every((request) => request.address.length === 10));
-assert.ok(lpRequests.every((request) => request.toBlock !== "latest"));
 
 const contractOwner = "0x00000000000000000000000000000000000000b2";
 const contractExitRequests = [];
@@ -289,12 +251,6 @@ const decodedBorrow = parseAnalyticsTransaction(ANALYTICS_POOL_INTERFACE, {
 });
 assert.equal(decodedBorrow.name, "borrow");
 assert.equal(decodedBorrow.args[1].toString(), "300");
-assert.equal(parseAnalyticsTransaction(ANALYTICS_CONTROLLER_INTERFACE, {
-  raw_input: ANALYTICS_CONTROLLER_INTERFACE.encodeFunctionData("depositRewardSupply", [9]),
-}).name, "depositRewardSupply");
-assert.equal(parseAnalyticsTransaction(ANALYTICS_CONTROLLER_INTERFACE, {
-  raw_input: ANALYTICS_CONTROLLER_INTERFACE.encodeFunctionData("collectReward", [false]),
-}).name, "collectReward");
 const validExplorerTransaction = {
   hash: txHash,
   block_number: 14700000,
@@ -349,54 +305,5 @@ await assert.rejects(
   () => readExplorerAddressTransactions({ addressTransactions: async () => { throw new Error("upstream unavailable"); } }, explorerAddress),
   /upstream unavailable/,
 );
-
-const transfer = {
-  transaction_hash: txHash,
-  log_index: "0",
-  from: { hash: lpOwner },
-  to: { hash: explorerAddress },
-  token: { address: manifest.tokens.wvc.address },
-  total: { value: "123", decimals: "18" },
-};
-const expectedTokenDecimals = new Map([[manifest.tokens.wvc.address.toLowerCase(), 18]]);
-assert.deepEqual(validateExplorerTransferPage({ items: [transfer], next_page_params: null }, expectedTokenDecimals).items, [transfer]);
-assert.throws(() => validateExplorerTransferPage({ items: [{ ...transfer, total: { value: "-1", decimals: "18" } }], next_page_params: null }), /total/);
-assert.throws(() => validateExplorerTransferPage({ items: [{ ...transfer, total: { value: "123", decimals: "6" } }], next_page_params: null }, expectedTokenDecimals), /decimals/);
-assert.throws(() => validateExplorerTransferPage({ items: [{ ...transfer, total: { value: "9".repeat(79), decimals: "18" } }], next_page_params: null }), /total/);
-const transferClient = {
-  calls: 0,
-  async transactionTransfers() {
-    this.calls += 1;
-    return this.calls === 1 ? { items: [transfer], next_page_params: null } : { items: [], next_page_params: null };
-  },
-};
-const transferReport = await readExplorerTransactionTransfers(transferClient, txHash);
-assert.equal(transferReport.transfers.length, 1);
-await assert.rejects(
-  () => readExplorerTransactionTransfers({ transactionTransfers: async () => ({ items: [{ ...transfer, transaction_hash: `0x${"44".repeat(32)}` }], next_page_params: null }) }, txHash),
-  /not bound to transaction/,
-);
-await assert.rejects(
-  () => readExplorerTransactionTransfers({ transactionTransfers: async () => ({ items: [transfer, transfer], next_page_params: null }) }, txHash, { maxTransactions: 2 }),
-  /returned more than once/,
-);
-await assert.rejects(
-  () => readExplorerTransactionTransfers({ transactionTransfers: async () => ({ items: [transfer, transfer], next_page_params: null }) }, txHash, { maxTransactions: 1 }),
-  /transfer cap/,
-);
-
-const traceToken = manifest.tokens.wvc.address;
-const traceFrom = lpOwner;
-const traceTo = explorerAddress;
-const transferTraceInput = `0x${"a9059cbb"}${"0".repeat(24)}${traceTo.slice(2)}${"0".repeat(62)}7b`;
-const transferFromTraceInput = `0x${"23b872dd"}${"0".repeat(24)}${traceFrom.slice(2)}${"0".repeat(24)}${traceTo.slice(2)}${"0".repeat(62)}7b`;
-const traceTransfers = decodeTraceTransfers([
-  { type: "call", action: { from: explorerAddress, to: traceToken, input: transferTraceInput } },
-  { type: "call", action: { from: explorerAddress, to: traceToken, input: transferFromTraceInput } },
-  { type: "call", error: "execution reverted", action: { from: explorerAddress, to: traceToken, input: transferTraceInput } },
-]);
-assert.equal(traceTransfers.length, 2);
-assert.equal(traceTransfers[0].to, traceTo.toLowerCase());
-assert.equal(traceTransfers[1].from, traceFrom.toLowerCase());
 
 console.log(`reconcile-legacy self-test passed: ${manifest.pools.length} pools, ${usdtPools.length} USDT pools, ${decimalMismatches.length} declared/token decimal mismatches`);
