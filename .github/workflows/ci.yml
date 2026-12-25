@@ -1,8 +1,9 @@
 name: CI
 
+# Branches are tested through their pull request. A branch without one gets no CI.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
     branches: ["**"]
 
@@ -10,12 +11,12 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on the same ref to save runner minutes. On main the
-# group is per commit, so a newer merge neither cancels a running run nor
-# replaces a queued one: every push to main gets its own complete CI run.
+# A new push to a pull request cancels that PR's older run. Each push to main
+# gets its own group (run_id), so it is never cancelled, dropped while queued, or
+# held behind another run. No job uses always(), so a cancelled run stops at once.
 concurrency:
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Compile + the inherited MYSO core / delta suite (Hardhat).
@@ -33,6 +34,7 @@ jobs:
   hardhat:
     name: hardhat-tests (REWARD_COEFFICIENT=${{ matrix.reward_coefficient }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -56,39 +58,18 @@ jobs:
           REWARD_COEFFICIENT: ${{ matrix.reward_coefficient }}
         run: npm test
 
-  # Production-equivalent deployment rehearsal. It used to run after the plain
-  # test suite in the 1e15 hardhat leg; it depends on nothing that run produced,
-  # so it runs in parallel. The preprocess step recreates the same compile set
-  # the rehearsal saw there (the *_parsed.sol test contracts that `npm test`
-  # generated before it). REWARD_COEFFICIENT is deliberately unset, as before:
-  # the rehearsal pins its own production coefficient.
-  deployment-rehearsal:
-    name: deployment-rehearsal
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-          cache: yarn
-
-      - name: Install dependencies
-        run: yarn install --frozen-lockfile
-
-      - name: Generate parsed test contracts (same compile set as the test run)
-        run: npm run preprocess
-
       - name: Production-equivalent deployment rehearsal
+        if: matrix.reward_coefficient == '1000000000000000'
         run: yarn test:deployment
 
   # Production coverage and its gate, at the realistic non-zero reward
-  # coefficient. It used to run last in the 1e15 hardhat leg; `yarn coverage`
-  # runs its own preprocess, compile and full test suite, so it runs in
-  # parallel. Thresholds live in scripts/check_coverage.js and are unchanged.
+  # coefficient. This is the longest job. `yarn coverage` runs its own
+  # preprocess, compile and full test suite, so it needs nothing from the
+  # hardhat legs. Thresholds live in scripts/check_coverage.js.
   coverage:
     name: production-coverage-gate (REWARD_COEFFICIENT=1000000000000000)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -110,6 +91,7 @@ jobs:
   dependency-audit:
     name: dependency-audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -151,6 +133,7 @@ jobs:
   foundry:
     name: foundry-reward-invariants
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -192,6 +175,7 @@ jobs:
   slither:
     name: slither-static-analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       # No yarn cache here on purpose: yarn does not re-hash cached packages, so
