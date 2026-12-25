@@ -66,6 +66,19 @@ test("another chain is an error", async (t) => {
   await failsWith(t, { intercept: (_index, { method }) => (method === "eth_chainId" ? ok("0x1") : undefined) }, [finding("WRONG_CHAIN", "rpc.chainId", 207, 1)]);
 });
 
+test("a head that is not a block number, or a receipt of the wrong shape, ends the run", async (t) => {
+  virtualTime(t);
+  const { requests } = await reconcile(t);
+  const { params: [hash] } = requests.find(({ method }) => method === "eth_getTransactionReceipt");
+  const receipt = { transactionHash: hash, blockNumber: hex(1), status: "0x1", logs: [] };
+  for (const [method, result] of [["eth_blockNumber", "latest"], ["eth_getTransactionReceipt", {}], ["eth_getTransactionReceipt", { ...receipt, logs: undefined }], ["eth_getTransactionReceipt", { ...receipt, logs: {} }], ["eth_getTransactionReceipt", { ...receipt, transactionHash: undefined }]]) {
+    const run = await reconcile(t, { intercept: (_index, request) => (request.method === method ? ok(result) : undefined) });
+    assert.match(run.error?.message ?? `exit ${run.code}`, /returned an invalid answer/, `${method} ${JSON.stringify(result)}`);
+    assert.deepEqual(run.output, []);
+  }
+  assert.match((await reconcile(t, { args: ["--block", "latest"] })).error.message, /Block must be a non-negative decimal integer/);
+});
+
 test("changed or missing code is an error for a contract, a token and a pool", async (t) => {
   virtualTime(t);
   for (const [scope, { address }] of [["contracts.controller", controller], ["token.WVC", wvc], [lpPool.id, lpPool]]) {
@@ -219,8 +232,12 @@ test("every value of a pool's NewSubPool event is compared", async (t) => {
     ...keys.map((key) => [key, lpPool.config[key], config[key]]),
   ].map(([key, expected, actual]) => finding("NEW_SUBPOOL_MISMATCH", `${lpPool.id}.event.${key}`, expected, actual)));
 
+  // An event that names another controller does not count, so the pool has none.
+  const noEvent = [finding("NEW_SUBPOOL_INVENTORY_MISMATCH", "events.count", 10, 9), finding("MISSING_NEW_SUBPOOL", `events.${lpPool.id}`, "one event", 0)];
+  await failsWith(t, withEvent(newSubPoolLog(lpPool, UNKNOWN)), noEvent);
+
   const run = await reconcile(t, withEvent({ ...newSubPoolLog(lpPool), data: "0x" }));
   const [undecodable, ...others] = errorsOf(run);
   assert.deepEqual([run.code, undecodable.code, undecodable.scope, undecodable.expected], [1, "EVENT_DECODE_FAILED", "events.log", "NewSubPool ABI"]);
-  assert.deepEqual(others, [finding("NEW_SUBPOOL_INVENTORY_MISMATCH", "events.count", 10, 9), finding("MISSING_NEW_SUBPOOL", `events.${lpPool.id}`, "one event", 0)]);
+  assert.deepEqual(others, noEvent);
 });

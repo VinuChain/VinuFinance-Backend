@@ -29,6 +29,15 @@ import { EXPLORER_URL, hex, json, newSubPoolLog } from "./reconcile-legacy.fake.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = validateManifest(loadManifest(resolve(root, "deployments/vinuchain-legacy.json")));
 
+// Every later step relies on these addresses, so a bad one must end the run here.
+for (const group of ["contracts", "tokens", "pools"]) {
+  for (const [address, reason] of [["0x123", /invalid address/], [undefined, /invalid address/], [manifest.pools[1].address.toLowerCase(), /duplicate addresses/]]) {
+    const broken = structuredClone(manifest);
+    Object.values(broken[group])[0].address = address;
+    assert.throws(() => validateManifest(broken), reason);
+  }
+}
+
 assert.equal(manifest.network.chainId, 207);
 assert.equal(manifest.network.eventScanStartBlock, 100000);
 assert.equal(manifest.network.observedBlock, 14707477);
@@ -193,10 +202,11 @@ assert.deepEqual([...decodedOwners.owners.get(manifest.pools[0].address.toLowerC
 
 const strayFindings = [];
 const otherContract = "0x00000000000000000000000000000000000000c3";
-assert.equal(decodeLpOwners([{ ...addLog, address: otherContract }, { ...addLog, data: "0x" }, addLog], manifest, strayFindings).records, 1);
-const [unexpectedPool, undecodable] = strayFindings;
+const longOwner = { ...addLog, topics: [addLog.topics[0], `0x${"ff".repeat(32)}`] };
+assert.equal(decodeLpOwners([{ ...addLog, address: otherContract }, { ...addLog, data: "0x" }, longOwner, addLog], manifest, strayFindings).records, 1);
+const [unexpectedPool, ...undecodable] = strayFindings;
 assert.deepEqual(unexpectedPool, { severity: "error", code: "UNEXPECTED_LP_EVENT_POOL", scope: `lpEvents.${otherContract}`, expected: "manifest pool", actual: otherContract });
-assert.deepEqual([strayFindings.length, undecodable.severity, undecodable.code, undecodable.scope], [2, "error", "LP_EVENT_DECODE_FAILED", `lpEvents.${manifest.pools[0].id}`]);
+assert.deepEqual(undecodable.map(({ severity, code, scope }) => [severity, code, scope]), Array(2).fill(["error", "LP_EVENT_DECODE_FAILED", `lpEvents.${manifest.pools[0].id}`]));
 
 const contractOwner = "0x00000000000000000000000000000000000000b2";
 const contractExitRequests = [];
@@ -243,6 +253,7 @@ const validExplorerTransaction = {
 assert.deepEqual(validateExplorerAddressTransactionPage({ items: [validExplorerTransaction], next_page_params: null }).items, [validExplorerTransaction]);
 assert.throws(() => validateExplorerAddressTransactionPage({ items: [{ ...validExplorerTransaction, raw_input: "0x0" }], next_page_params: null }), /raw_input/);
 assert.throws(() => validateExplorerAddressTransactionPage({ items: [validExplorerTransaction], next_page_params: {} }), /next_page_params/);
+for (const value of [null, undefined, true, {}, -1]) assert.throws(() => validateExplorerAddressTransactionPage({ items: [validExplorerTransaction], next_page_params: { index: value } }), /next_page_params has an invalid schema/);
 assert.throws(() => validateExplorerAddressTransactionPage({ items: Array.from({ length: 101 }, () => validExplorerTransaction), next_page_params: null }), /exceeds/);
 
 const pagedExplorer = (urls = []) => new ExplorerClient(EXPLORER_URL, {
