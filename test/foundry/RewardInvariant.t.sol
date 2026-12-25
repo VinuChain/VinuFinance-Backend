@@ -16,8 +16,8 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  *
  * Pool parameters mirror test/pool.spec.ts (the inherited MYSO core suite) so
  * the fuzzed scenarios stay inside the realistic input space the project ships,
- * EXCEPT the reward coefficient, which is set NON-ZERO here (the core suite runs
- * it at 0; see finding T1). REWARD_BASE = 1e18.
+ * EXCEPT the reward coefficient, which is set NON-ZERO here (the core suite
+ * defaults to 0; see finding T1). REWARD_BASE = 1e18.
  */
 contract RewardInvariantTest is Test {
     BasePool pool;

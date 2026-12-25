@@ -27,14 +27,13 @@ jobs:
   # The matrix runs the suite twice: at the historical zero reward coefficient,
   # and at a realistic non-zero coefficient (audit finding T1).
   #
-  # SCOPE of the non-zero leg: it makes the dangerous `lastTrackedLiquidity`
-  # bookkeeping (the S1 subtraction at BasePool.sol:252/:437) execute across every
-  # share-array edge case. It does NOT make most reward *amounts* live, because
-  # those tests use the real Controller without whitelisting/funding the pool and
-  # BasePool swallows the resulting `requestTokenDistribution` revert (try/catch).
-  # Live reward-amount accounting is covered by the dedicated `reward requests`
-  # block in pool.spec.ts and by the Foundry harness (which uses a non-reverting
-  # reward mock). Both legs must stay green.
+  # The matrix coefficient is for the pools in pool.spec.ts that do not set their
+  # own. Even the non-zero one reaches few reward requests: those pools get their
+  # first liquidity at time 0, and BasePool counts no reward time from there (#47).
+  # The `lastTrackedLiquidity` subtractions (finding S1, fixed) run in both legs.
+  # Exact reward amounts are checked in the `reward requests` block of pool.spec.ts,
+  # which sets its own coefficient, and by the Foundry harness. Both legs must stay
+  # green.
   hardhat:
     name: hardhat-tests (REWARD_COEFFICIENT=${{ matrix.reward_coefficient }})
     runs-on: ubuntu-latest
@@ -46,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: yarn
@@ -77,7 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: yarn
@@ -101,7 +100,7 @@ jobs:
 
       # No yarn cache here on purpose: yarn does not re-hash cached packages, so
       # this job downloads every package and checks it against yarn.lock.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -131,8 +130,10 @@ jobs:
           set -e
           node scripts/audit_gate.js "$RUNNER_TEMP/yarn-audit-full.jsonl" full
 
-      # Last, so a failure here cannot skip the audits.
+      # Last, so a failure here cannot skip the audits. It also runs when an audit
+      # fails, because a new advisory says nothing about the reconciler.
       - name: Test the legacy reconciler (fake RPC, no network)
+        if: ${{ !cancelled() }}
         run: yarn test:reconcile:legacy
 
   # Security invariant / property tests for the reward bookkeeping (Foundry).
@@ -146,11 +147,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.5.1
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: yarn
@@ -176,8 +177,8 @@ jobs:
   # intentional tx.origin flash-loan guard and bonding-curve divide-before-multiply
   # in BasePool, partial tuple destructuring, and the test mocks) are all analyzed
   # and remain visible as advisory Slither output without failing the build.
-  # Pinned to slither 0.11.4 (the action container's Python<3.10 ceiling) for
-  # reproducibility; reuses the node-22 hardhat build via ignore-compile. This repo
+  # Pinned to slither 0.11.4 so that a new release cannot change the results;
+  # reuses the node-22 hardhat build via ignore-compile. This repo
   # is dual foundry+hardhat, so Slither is forced onto the hardhat framework
   # (artifacts/build-info) — otherwise crytic-compile auto-selects foundry and fails.
   slither:
@@ -188,7 +189,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # No yarn cache here on purpose: yarn does not re-hash cached packages, so
       # this job downloads every package and checks it against yarn.lock.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Install node dependencies (for OpenZeppelin imports)
@@ -196,10 +197,11 @@ jobs:
       - name: Compile (hardhat) so Slither reuses the verified build
         run: npx hardhat compile
       - name: Run Slither
-        uses: crytic/slither-action@4fd765aeef19915d04ddf0be90c2930036a774d8 # v0.4.1
+        uses: crytic/slither-action@b52cc1cbfee9ca3e8722dd5224299d16c9a6b80f # v0.4.2
         with:
           slither-config: slither.config.json
-          fail-on: high
+          # The level is set in slither.config.json.
+          fail-on: config
           slither-version: "0.11.4"
           ignore-compile: true
-          slither-args: "--exclude-dependencies --compile-force-framework hardhat"
+          slither-args: "--compile-force-framework hardhat"

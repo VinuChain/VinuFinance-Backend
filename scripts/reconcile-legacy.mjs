@@ -84,19 +84,11 @@ const ANALYTICS_CONTROLLER_TOPICS = [
 const BORROW_TOPIC = ANALYTICS_POOL_INTERFACE.getEventTopic("Borrow");
 const REPAY_TOPIC = ANALYTICS_POOL_INTERFACE.getEventTopic("Repay");
 
-function keccak256(input) {
-  return ethersUtils.keccak256(input);
-}
-
 function stripHex(value) {
   if (typeof value !== "string" || !/^0x[0-9a-f]*$/i.test(value) || value.length % 2 !== 0) {
     throw new Error(`Expected an even-length 0x hex value, received ${String(value).slice(0, 80)}`);
   }
   return value.slice(2).toLowerCase();
-}
-
-function hexBytes(value) {
-  return ethersUtils.arrayify(value);
 }
 
 function word(value) {
@@ -111,7 +103,7 @@ function addressWord(value) {
 }
 
 function selector(signature) {
-  return keccak256(Buffer.from(signature, "ascii")).slice(2, 10);
+  return ethersUtils.id(signature).slice(2, 10);
 }
 
 function callData(signature, args = []) {
@@ -135,23 +127,16 @@ function decodeBool(data, index = 0) {
 }
 
 function blockTag(value) {
-  if (value === undefined) return "latest";
   if (!/^\d+$/.test(value)) throw new Error(`Block must be a non-negative decimal integer: ${value}`);
   return `0x${BigInt(value).toString(16)}`;
 }
 
-function resolveReadTag(requestedBlock, resolvedBlock) {
-  const selected = requestedBlock === undefined ? resolvedBlock : blockTag(requestedBlock);
-  if (selected === "latest") throw new Error("Read tag must be a resolved block number");
-  return selected;
-}
-
 function safeRpcOrigin(url) {
-  return (url instanceof URL ? url : new URL(url)).origin;
+  return new URL(url).origin;
 }
 
 function safeExplorerApiUrl(url) {
-  const parsed = url instanceof URL ? new URL(url.toString()) : new URL(url);
+  const parsed = new URL(url);
   const localHttp = parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
   if ((parsed.protocol !== "https:" && !localHttp) || (parsed.protocol === "https:" && parsed.origin !== PRODUCTION_EXPLORER_ORIGIN) || parsed.username || parsed.password) {
     throw new Error("Explorer API URL must use the pinned production origin (HTTP is allowed only for localhost) without credentials");
@@ -177,8 +162,6 @@ function validHex(value) {
 // waitedMs reports the time spent waiting out RPC rate limits. The RPC client
 // limits those waits itself, so they do not count against this budget.
 function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs = ANALYTICS_TIMEOUT_MS, waitedMs = () => 0) {
-  if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("Analytics request budget must be a positive integer");
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error("Analytics time budget must be a positive integer");
   return { startedAt: Date.now() - waitedMs(), requests: 0, maxRequests, timeoutMs, waitedMs };
 }
 
@@ -227,7 +210,6 @@ class ExplorerClient {
   constructor(url, { timeoutMs = EXPLORER_TIMEOUT_MS, fetchImpl = globalThis.fetch, stats = { requests: 0, retries: 0, waitedMs: 0 } } = {}) {
     this.baseUrl = safeExplorerApiUrl(url);
     this.timeoutMs = timeoutMs;
-    if (typeof fetchImpl !== "function") throw new Error("Explorer API fetch is unavailable");
     this.fetchImpl = fetchImpl;
     this.stats = stats;
   }
@@ -237,10 +219,10 @@ class ExplorerClient {
     const signal = AbortSignal.timeout(this.timeoutMs);
     try {
       const response = await this.fetchImpl(url, { headers: { accept: "application/json" }, signal });
-      if (!response?.ok) {
-        response?.body?.cancel().catch(() => {});
-        const problem = `Explorer HTTP ${response?.status ?? "unknown"}`;
-        if (response?.status !== 429 && !(response?.status >= 500) && !(retryNotFound && response?.status === 404)) throw new Error(problem);
+      if (!response.ok) {
+        response.body?.cancel().catch(() => {});
+        const problem = `Explorer HTTP ${response.status}`;
+        if (response.status !== 429 && response.status < 500 && !(retryNotFound && response.status === 404)) throw new Error(problem);
         return { problem, waitMs: retryAfterMs(response.headers.get("retry-after")) };
       }
       const body = await response.text();
@@ -256,12 +238,9 @@ class ExplorerClient {
     }
   }
 
-  async request(path, query = {}, { retryNotFound = false, budget } = {}) {
-    if (typeof path !== "string" || !path.startsWith("/")) throw new Error("Explorer API path must be absolute");
+  async request(path, query = {}, { retryNotFound = false, budget }) {
     const url = new URL(`${this.baseUrl}${path}`);
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
-    }
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     for (let attempt = 1; ; attempt += 1) {
       this.stats.requests += 1;
       if (attempt > 1) this.stats.retries += 1;
@@ -281,8 +260,7 @@ class ExplorerClient {
     return this.request(`/blocks/${number}`, {}, { retryNotFound: true, budget });
   }
 
-  addressTransactions(address, pageParams = undefined, budget = undefined) {
-    if (!ADDRESS_RE.test(address)) throw new Error(`Invalid Explorer address: ${address}`);
+  addressTransactions(address, pageParams, budget) {
     return this.request(`/addresses/${address}/transactions`, pageParams, { budget });
   }
 }
@@ -292,10 +270,6 @@ async function readExplorerAddressTransactions(client, address, {
   maxTransactions = EXPLORER_MAX_TRANSACTIONS,
   budget,
 } = {}) {
-  if (!client || typeof client.addressTransactions !== "function") throw new Error("Explorer transaction client is invalid");
-  if (!ADDRESS_RE.test(address)) throw new Error(`Invalid Explorer address: ${address}`);
-  if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error("Explorer page cap must be positive");
-  if (!Number.isInteger(maxTransactions) || maxTransactions < 1) throw new Error("Explorer transaction cap must be positive");
   const transactions = [];
   const transactionHashes = new Set();
   let pageParams;
@@ -322,7 +296,6 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--json") args.json = true;
-    else if (value === "--self-check") args.selfCheck = true;
     else if (value === "--help" || value === "-h") args.help = true;
     else if (value === "--rpc-url" || value === "--block" || value === "--manifest" || value === "--max-loans") {
       const next = argv[index + 1];
@@ -427,9 +400,6 @@ const isRateLimit = (error) => !isEvmFailure(error) && (error.code === -32005 ||
 class RpcClient {
   constructor(url, {
     timeoutMs = RPC_TIMEOUT_MS,
-    totalMs = RPC_TOTAL_MS,
-    maxAttempts = RPC_MAX_ATTEMPTS,
-    backoffMs = RPC_BACKOFF_MS,
     fetchImpl = globalThis.fetch,
   } = {}) {
     const parsed = new URL(url);
@@ -437,10 +407,7 @@ class RpcClient {
     this.requestUrl = parsed.toString();
     this.url = safeRpcOrigin(parsed);
     this.timeoutMs = timeoutMs;
-    this.totalMs = totalMs;
-    this.deadline = Date.now() + totalMs;
-    this.maxAttempts = maxAttempts;
-    this.backoffMs = backoffMs;
+    this.deadline = Date.now() + RPC_TOTAL_MS;
     this.fetchImpl = fetchImpl;
     this.nextId = 1;
     this.resumeAt = 0;
@@ -515,7 +482,7 @@ class RpcClient {
     for (let attempt = 1; ; attempt += 1) {
       await this.waitForRateLimit();
       const remainingMs = this.deadline - Date.now();
-      if (remainingMs <= 0) throw this.fail(`RPC reads exceeded the total limit of ${this.totalMs}ms`);
+      if (remainingMs <= 0) throw this.fail(`RPC reads exceeded the total limit of ${RPC_TOTAL_MS}ms`);
       this.requestsSent += 1;
       if (attempt > 1) this.retries += 1;
       const { response, payload } = await this.post(method, body, Math.min(this.timeoutMs, remainingMs));
@@ -535,9 +502,9 @@ class RpcClient {
       } else {
         throw this.fail(`RPC ${method} returned an invalid answer`);
       }
-      if (attempt >= this.maxAttempts) throw this.fail(`${limit}: still rate limited after ${attempt} attempts of ${method}`);
-      const resumeAt = Date.now() + Math.max(backoffWithJitter(attempt, this.backoffMs, RPC_MAX_BACKOFF_MS), retryAfterMs(response.headers.get("retry-after")));
-      if (resumeAt >= this.deadline) throw this.fail(`${limit}: the next retry of ${method} would exceed the total limit of ${this.totalMs}ms`);
+      if (attempt >= RPC_MAX_ATTEMPTS) throw this.fail(`${limit}: still rate limited after ${attempt} attempts of ${method}`);
+      const resumeAt = Date.now() + Math.max(backoffWithJitter(attempt, RPC_BACKOFF_MS, RPC_MAX_BACKOFF_MS), retryAfterMs(response.headers.get("retry-after")));
+      if (resumeAt >= this.deadline) throw this.fail(`${limit}: the next retry of ${method} would exceed the total limit of ${RPC_TOTAL_MS}ms`);
       this.pauseUntil(resumeAt);
     }
   }
@@ -547,20 +514,16 @@ class RpcClient {
   }
 }
 
-async function readCall(rpc, address, signature, args, tag) {
-  return rpc.call(address, signature, args, tag);
-}
-
 async function readUint(rpc, address, signature, args, tag) {
-  return decodeWord(await readCall(rpc, address, signature, args, tag));
+  return decodeWord(await rpc.call(address, signature, args, tag));
 }
 
 async function readAddress(rpc, address, signature, args, tag) {
-  return decodeAddress(await readCall(rpc, address, signature, args, tag));
+  return decodeAddress(await rpc.call(address, signature, args, tag));
 }
 
 async function readBool(rpc, address, signature, args, tag) {
-  return decodeBool(await readCall(rpc, address, signature, args, tag));
+  return decodeBool(await rpc.call(address, signature, args, tag));
 }
 
 function sameAddress(left, right) {
@@ -580,39 +543,30 @@ function compare(findings, scope, expected, actual, code = "RECONCILIATION_MISMA
   if (!matches) addFinding(findings, "error", code, scope, expectedText, actualText);
 }
 
-async function readToken(rpc, token, tag, findings) {
-  const code = await rpc.request("eth_getCode", [token.address, tag]);
-  if (code === "0x") addFinding(findings, "error", "MISSING_CODE", `token.${token.symbol}.bytecode`, "deployed bytecode", "0x");
-  const decimalsData = await readCall(rpc, token.address, "decimals()", [], tag);
-  if (stripHex(decimalsData).length < 64) throw new Error(`Empty decimals() response for ${token.symbol} at ${token.address}`);
-  const actual = {
-    address: token.address,
-    runtimeBytes: hexBytes(code).length,
-    runtimeKeccak: keccak256(hexBytes(code)),
-    decimals: Number(decodeWord(decimalsData)),
-  };
-  compare(findings, `token.${token.symbol}.runtimeBytes`, token.runtimeBytes, actual.runtimeBytes);
-  compare(findings, `token.${token.symbol}.runtimeKeccak`, token.runtimeKeccak.toLowerCase(), actual.runtimeKeccak);
-  compare(findings, `token.${token.symbol}.decimals`, token.decimals, actual.decimals);
-  return actual;
-}
-
-async function readRuntime(rpc, item, scope, tag, findings) {
-  const code = await rpc.request("eth_getCode", [item.address, tag]);
-  const actual = { runtimeBytes: hexBytes(code).length, runtimeKeccak: keccak256(hexBytes(code)) };
+function compareRuntime(findings, scope, item, code) {
+  const actual = { runtimeBytes: ethersUtils.hexDataLength(code), runtimeKeccak: ethersUtils.keccak256(code) };
   if (code === "0x") addFinding(findings, "error", "MISSING_CODE", `${scope}.bytecode`, "deployed bytecode", "0x");
   compare(findings, `${scope}.runtimeBytes`, item.runtimeBytes, actual.runtimeBytes);
   compare(findings, `${scope}.runtimeKeccak`, item.runtimeKeccak.toLowerCase(), actual.runtimeKeccak);
   return actual;
 }
 
-function textValue(value) {
-  return typeof value === "string" ? value : value.toString();
+async function readRuntime(rpc, item, scope, tag, findings) {
+  return compareRuntime(findings, scope, item, await rpc.request("eth_getCode", [item.address, tag]));
+}
+
+async function readToken(rpc, token, tag, findings) {
+  const runtime = await readRuntime(rpc, token, `token.${token.symbol}`, tag, findings);
+  const decimalsData = await rpc.call(token.address, "decimals()", [], tag);
+  if (stripHex(decimalsData).length < 64) throw new Error(`Empty decimals() response for ${token.symbol} at ${token.address}`);
+  const decimals = Number(decodeWord(decimalsData));
+  compare(findings, `token.${token.symbol}.decimals`, token.decimals, decimals);
+  return { address: token.address, ...runtime, decimals };
 }
 
 function validateLog(log, filter, fromBlock, toBlock) {
   if (!isPlainObject(log)) throw new Error("it is not an object");
-  if (!filter.address.some((address) => sameAddress(address, log.address))) throw new Error("it has an unexpected emitter");
+  if (typeof log.address !== "string" || !filter.address.some((address) => sameAddress(address, log.address))) throw new Error("it has an unexpected emitter");
   if (!isQuantity(log.blockNumber)) throw new Error("blockNumber is invalid");
   if (BigInt(log.blockNumber) < fromBlock || BigInt(log.blockNumber) > toBlock) throw new Error("blockNumber is outside the requested range");
   if (!validHash(log.blockHash)) throw new Error("blockHash is invalid");
@@ -686,8 +640,9 @@ function decodeNewSubPoolEvents(scan, manifest, findings) {
   const seen = new Map();
   const records = [];
   for (const log of logsWithTopic(scan, NEW_SUB_POOL_TOPIC)) {
-    const address = String(log.address).toLowerCase();
-    if (!expected.has(address)) continue;
+    const address = log.address.toLowerCase();
+    const pool = expected.get(address);
+    if (!pool) continue;
     let parsed;
     try {
       parsed = NEW_SUB_POOL_INTERFACE.parseLog({ topics: log.topics, data: log.data });
@@ -697,24 +652,23 @@ function decodeNewSubPoolEvents(scan, manifest, findings) {
     }
     const args = parsed.args;
     const event = {
-      pool: String(log.address).toLowerCase(),
+      pool: address,
       block: Number(BigInt(log.blockNumber)),
-      transactionHash: String(log.transactionHash).toLowerCase(),
-      loanToken: String(args.loanCcyToken).toLowerCase(),
-      collateralToken: String(args.collCcyToken).toLowerCase(),
-      loanTenor: textValue(args.loanTenor),
-      maxLoanPerColl: textValue(args.maxLoanPerColl),
-      r1: textValue(args.r1),
-      r2: textValue(args.r2),
-      liquidityBnd1: textValue(args.liquidityBnd1),
-      liquidityBnd2: textValue(args.liquidityBnd2),
-      minLoan: textValue(args.minLoan),
-      creatorFee: textValue(args.creatorFee),
-      poolController: String(args.poolController).toLowerCase(),
-      rewardCoefficient: textValue(args.rewardCoefficient),
+      transactionHash: log.transactionHash.toLowerCase(),
+      loanToken: args.loanCcyToken.toLowerCase(),
+      collateralToken: args.collCcyToken.toLowerCase(),
+      loanTenor: String(args.loanTenor),
+      maxLoanPerColl: String(args.maxLoanPerColl),
+      r1: String(args.r1),
+      r2: String(args.r2),
+      liquidityBnd1: String(args.liquidityBnd1),
+      liquidityBnd2: String(args.liquidityBnd2),
+      minLoan: String(args.minLoan),
+      creatorFee: String(args.creatorFee),
+      poolController: args.poolController.toLowerCase(),
+      rewardCoefficient: String(args.rewardCoefficient),
     };
     if (!sameAddress(event.poolController, controllerAddress)) continue;
-    const pool = expected.get(address);
     const count = (seen.get(address) ?? 0) + 1;
     seen.set(address, count);
     if (count > 1) addFinding(findings, "error", "DUPLICATE_NEW_SUBPOOL", `events.${pool.id}`, 1, count);
@@ -726,7 +680,6 @@ function decodeNewSubPoolEvents(scan, manifest, findings) {
     for (const key of ["loanTenor", "maxLoanPerColl", "r1", "r2", "liquidityBnd1", "liquidityBnd2", "minLoan", "creatorFee", "rewardCoefficient"]) {
       compare(findings, `${pool.id}.event.${key}`, pool.config[key], event[key], "NEW_SUBPOOL_MISMATCH");
     }
-    compare(findings, `${pool.id}.event.poolController`, controllerAddress, event.poolController, "NEW_SUBPOOL_MISMATCH");
     records.push(event);
   }
 
@@ -748,42 +701,42 @@ function decodeControllerEvents(scan, manifest) {
     const parsed = ANALYTICS_CONTROLLER_INTERFACE.parseLog(log);
     const base = {
       block: Number(BigInt(log.blockNumber)),
-      transactionHash: String(log.transactionHash).toLowerCase(),
+      transactionHash: log.transactionHash.toLowerCase(),
     };
     if (parsed.name === "TokenSnapshotPerformed") {
       snapshots.push({
         ...base,
-        token: String(parsed.args.tokenId).toLowerCase(),
-        snapshotIndex: textValue(parsed.args.tokenSnapshotIdx),
-        collectedRevenue: textValue(parsed.args.collectedRevenue),
+        token: parsed.args.tokenId.toLowerCase(),
+        snapshotIndex: String(parsed.args.tokenSnapshotIdx),
+        collectedRevenue: String(parsed.args.collectedRevenue),
       });
     } else if (parsed.name === "TokenClaimed") {
       claims.push({
         ...base,
-        token: String(parsed.args.tokenId).toLowerCase(),
-        account: String(parsed.args.account).toLowerCase(),
-        amount: textValue(parsed.args.amount),
-        totalClaimedRevenue: textValue(parsed.args.totalClaimedRevenue),
+        token: parsed.args.tokenId.toLowerCase(),
+        account: parsed.args.account.toLowerCase(),
+        amount: String(parsed.args.amount),
+        totalClaimedRevenue: String(parsed.args.totalClaimedRevenue),
       });
     } else if (parsed.name === "Reward") {
       rewards.push({
         ...base,
-        account: String(parsed.args.account).toLowerCase(),
-        amount: textValue(parsed.args.amount),
+        account: parsed.args.account.toLowerCase(),
+        amount: String(parsed.args.amount),
       });
     } else if (parsed.name === "DepositedVoteToken") {
       depositedVoteTokens.push({
         ...base,
-        account: String(parsed.args.account).toLowerCase(),
-        amount: textValue(parsed.args.amount),
-        newBalance: textValue(parsed.args.newBalance),
-        newTotalSupply: textValue(parsed.args.newTotalSupply),
+        account: parsed.args.account.toLowerCase(),
+        amount: String(parsed.args.amount),
+        newBalance: String(parsed.args.newBalance),
+        newTotalSupply: String(parsed.args.newTotalSupply),
       });
     } else if (parsed.name === "WithdrawnVoteToken") {
       withdrawnVoteTokens.push({
         ...base,
-        account: String(parsed.args.account).toLowerCase(),
-        amount: textValue(parsed.args.amount),
+        account: parsed.args.account.toLowerCase(),
+        amount: String(parsed.args.amount),
       });
     }
   }
@@ -803,7 +756,7 @@ function decodeLoanEvents(scan, manifest) {
     const pool = manifest.pools.find((item) => sameAddress(item.address, log.address));
     if (!pool) return [];
     const { args } = ANALYTICS_POOL_INTERFACE.parseLog(log);
-    return [{ pool, log, transactionHash: log.transactionHash.toLowerCase(), block: Number(BigInt(log.blockNumber)), borrower: String(args.borrower).toLowerCase(), loanIdx: textValue(args.loanIdx), collateral: args.collateral === undefined ? undefined : BigInt(args.collateral.toString()) }];
+    return [{ pool, log, transactionHash: log.transactionHash.toLowerCase(), block: Number(BigInt(log.blockNumber)), borrower: args.borrower.toLowerCase(), loanIdx: String(args.loanIdx), collateral: args.collateral === undefined ? undefined : BigInt(args.collateral.toString()) }];
   });
   return { borrows: decode(BORROW_TOPIC), repays: decode(REPAY_TOPIC) };
 }
@@ -821,7 +774,7 @@ function decodeLpOwners(logs, manifest, findings) {
   const owners = new Map(manifest.pools.map((pool) => [pool.address.toLowerCase(), new Set()]));
   let records = 0;
   for (const log of logs) {
-    const poolAddress = String(log.address).toLowerCase();
+    const poolAddress = log.address.toLowerCase();
     const pool = expectedPools.get(poolAddress);
     if (!pool) {
       addFinding(findings, "error", "UNEXPECTED_LP_EVENT_POOL", `lpEvents.${poolAddress}`, "manifest pool", poolAddress);
@@ -829,8 +782,7 @@ function decodeLpOwners(logs, manifest, findings) {
     }
     try {
       const parsed = LP_INTERFACE.parseLog({ topics: log.topics, data: log.data });
-      const owner = String(parsed.args.lp).toLowerCase();
-      if (!ADDRESS_RE.test(owner)) throw new Error("invalid LP address");
+      const owner = parsed.args.lp.toLowerCase();
       owners.get(poolAddress).add(owner);
       records += 1;
     } catch (error) {
@@ -853,7 +805,7 @@ function lpEntitlement(totalLiquidity, minLiquidity, totalLpShares, currentShare
 async function simulateLpExit(rpc, owner, poolAddress, currentShares, earliestRemove, blockTimestamp, tag, scope, findings) {
   if (blockTimestamp < earliestRemove) return { status: "TIMELOCKED", error: undefined };
   const ownerCode = await rpc.request("eth_getCode", [owner, tag]);
-  if (String(ownerCode).toLowerCase() !== "0x") {
+  if (ownerCode.toLowerCase() !== "0x") {
     addFinding(findings, "warning", "LP_CONTRACT_OWNER_EXIT_UNAVAILABLE", scope, "EOA owner with empty code", "non-empty bytecode");
     return { status: "UNAVAILABLE", error: "LP owner is a contract; execution reachability is unavailable" };
   }
@@ -884,14 +836,14 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
   for (const pool of manifest.pools) {
     const address = pool.address.toLowerCase();
     const poolReport = reportsByAddress.get(address);
-    const historicalOwners = [...(eventReport.owners.get(address) ?? [])].sort();
+    const historicalOwners = [...eventReport.owners.get(address)].sort();
     historicalOwners.forEach((owner) => historicalOwnerSet.add(owner));
     const positions = [];
     let observedShares = 0n;
     let observedEntitlement = 0n;
 
     for (const owner of historicalOwners) {
-      const data = await readCall(rpc, pool.address, "getLpInfo(address)", [{ type: "address", value: owner }], tag);
+      const data = await rpc.call(pool.address, "getLpInfo(address)", [{ type: "address", value: owner }], tag);
       const decoded = LP_INTERFACE.decodeFunctionResult("getLpInfo", data);
       const sharesOverTime = decoded.sharesOverTime.map((value) => BigInt(value.toString()));
       const currentShares = sharesOverTime.length ? sharesOverTime[sharesOverTime.length - 1] : 0n;
@@ -903,9 +855,9 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
       let entitlement = 0n;
       try {
         entitlement = lpEntitlement(
-          BigInt(poolReport.config.totalLiquidity),
-          BigInt(poolReport.config.minLiquidity),
-          BigInt(poolReport.config.totalLpShares),
+          poolReport.config.totalLiquidity,
+          poolReport.config.minLiquidity,
+          poolReport.config.totalLpShares,
           currentShares,
         );
       } catch (error) {
@@ -924,17 +876,17 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
         entitlement: entitlement.toString(),
         fromLoanIdx: fromLoanIdx.toString(),
         nextLoanIdx: String(poolReport.config.nextLoanIdx),
-        claimPrefixEmpty: fromLoanIdx === BigInt(poolReport.config.nextLoanIdx),
+        claimPrefixEmpty: fromLoanIdx === poolReport.config.nextLoanIdx,
         earliestRemove: earliestRemove.toString(),
         fullExit,
       });
     }
 
-    const totalLpShares = BigInt(poolReport.config.totalLpShares);
+    const { totalLpShares } = poolReport.config;
     compare(findings, `${pool.id}.lpPositions.currentShares`, totalLpShares, observedShares, "LP_SHARE_RECONCILIATION_MISMATCH");
     const availableLiquidity = totalLpShares === 0n
       ? 0n
-      : BigInt(poolReport.config.totalLiquidity) - BigInt(poolReport.config.minLiquidity);
+      : poolReport.config.totalLiquidity - poolReport.config.minLiquidity;
     const roundingResidual = availableLiquidity - observedEntitlement;
     if (roundingResidual < 0n || roundingResidual > BigInt(positions.length)) {
       addFinding(findings, "error", "LP_ENTITLEMENT_RECONCILIATION_MISMATCH", `${pool.id}.lpPositions.entitlement`, `rounding residual 0..${positions.length}`, roundingResidual);
@@ -970,9 +922,9 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
 }
 
 async function readPool(rpc, pool, manifest, tag, blockTimestamp, maxLoans, findings) {
-  const [poolInfoData, rateData, minLiquidity, collateralDecimals, paused, loanCode] = await Promise.all([
-    readCall(rpc, pool.address, "getPoolInfo()", [], tag),
-    readCall(rpc, pool.address, "getRateParams()", [], tag),
+  const [poolInfoData, rateData, minLiquidity, collateralDecimals, paused, code] = await Promise.all([
+    rpc.call(pool.address, "getPoolInfo()", [], tag),
+    rpc.call(pool.address, "getRateParams()", [], tag),
     readUint(rpc, pool.address, "minLiquidity()", [], tag),
     readUint(rpc, pool.address, "collTokenDecimals()", [], tag),
     readBool(rpc, pool.address, "paused()", [], tag),
@@ -1020,19 +972,16 @@ async function readPool(rpc, pool, manifest, tag, blockTimestamp, maxLoans, find
   if (tokenDecimals !== undefined && Number(collateralDecimals) !== tokenDecimals) {
     addFinding(findings, "warning", "DECLARED_COLLATERAL_DECIMALS_MISMATCH", `${pool.id}.collateralDecimals`, tokenDecimals, Number(collateralDecimals));
   }
-  const runtimeBytes = hexBytes(loanCode).length;
-  const runtimeKeccak = keccak256(hexBytes(loanCode));
-  if (loanCode === "0x") addFinding(findings, "error", "MISSING_CODE", `${pool.id}.bytecode`, "deployed bytecode", "0x");
-  compare(findings, `${pool.id}.runtimeBytes`, pool.runtimeBytes, runtimeBytes);
-  compare(findings, `${pool.id}.runtimeKeccak`, pool.runtimeKeccak.toLowerCase(), runtimeKeccak);
+  const runtime = compareRuntime(findings, pool.id, pool, code);
   const loanCount = poolInfo.nextLoanIdx > 0n ? poolInfo.nextLoanIdx - 1n : 0n;
-  if (loanCount > BigInt(maxLoans)) {
+  const scanComplete = loanCount <= BigInt(maxLoans);
+  if (!scanComplete) {
     addFinding(findings, "error", "LOAN_SCAN_CAP_EXCEEDED", `${pool.id}.loanCount`, `<= ${maxLoans}`, loanCount);
   }
   const loans = [];
-  const limit = loanCount > BigInt(maxLoans) ? BigInt(maxLoans) : loanCount;
+  const limit = scanComplete ? loanCount : BigInt(maxLoans);
   for (let index = 1n; index <= limit; index += 1n) {
-    const data = await readCall(rpc, pool.address, "loanIdxToLoanInfo(uint256)", [{ type: "uint256", value: index }], tag);
+    const data = await rpc.call(pool.address, "loanIdxToLoanInfo(uint256)", [{ type: "uint256", value: index }], tag);
     const loan = {
       loanIdx: index.toString(),
       repayment: decodeWord(data, 0).toString(),
@@ -1055,16 +1004,13 @@ async function readPool(rpc, pool, manifest, tag, blockTimestamp, maxLoans, find
   const defaultedCollateral = expiredUnrepaid.reduce((sum, loan) => sum + BigInt(loan.collateral), 0n);
   const activeUnrepaid = outstanding.filter((loan) => BigInt(loan.expiry) >= blockTimestamp);
   const activeCollateral = activeUnrepaid.reduce((sum, loan) => sum + BigInt(loan.collateral), 0n);
-  const expiredCollateral = defaultedCollateral;
   const loanBalanceMinusAvailable = loanBalance - poolInfo.totalLiquidity;
-  const scanComplete = loanCount <= BigInt(maxLoans);
   const remainingDefaultCollateral = collateralBalance - activeCollateral;
-  const claimedDefaultCollateral = expiredCollateral - remainingDefaultCollateral;
-  const remainingRepaymentReserve = loanBalanceMinusAvailable;
-  const claimedOrReinvestedRepayments = settledRepayments - remainingRepaymentReserve;
+  const claimedDefaultCollateral = defaultedCollateral - remainingDefaultCollateral;
+  const claimedOrReinvestedRepayments = settledRepayments - loanBalanceMinusAvailable;
   if (scanComplete) {
     if (collateralBalance < activeCollateral) addFinding(findings, "error", "ACTIVE_COLLATERAL_UNFUNDED", `${pool.id}.collateralBalance`, `>= ${activeCollateral}`, collateralBalance);
-    if (collateralBalance > activeCollateral + expiredCollateral) addFinding(findings, "error", "COLLATERAL_BALANCE_EXCEEDS_LOAN_STATE", `${pool.id}.collateralBalance`, `<= ${activeCollateral + expiredCollateral}`, collateralBalance);
+    if (collateralBalance > activeCollateral + defaultedCollateral) addFinding(findings, "error", "COLLATERAL_BALANCE_EXCEEDS_LOAN_STATE", `${pool.id}.collateralBalance`, `<= ${activeCollateral + defaultedCollateral}`, collateralBalance);
     if (loanBalanceMinusAvailable < 0n) addFinding(findings, "error", "AVAILABLE_LIQUIDITY_UNFUNDED", `${pool.id}.loanBalance`, `>= ${poolInfo.totalLiquidity}`, loanBalance);
     if (loanBalanceMinusAvailable > settledRepayments) addFinding(findings, "error", "REPAYMENT_RESERVE_EXCEEDS_SETTLEMENTS", `${pool.id}.loanBalanceMinusAvailable`, `<= ${settledRepayments}`, loanBalanceMinusAvailable);
   }
@@ -1077,16 +1023,15 @@ async function readPool(rpc, pool, manifest, tag, blockTimestamp, maxLoans, find
   return {
     id: pool.id,
     address: pool.address,
-    runtimeBytes,
-    runtimeKeccak,
+    ...runtime,
     config: { ...poolInfo, ...rate, minLiquidity, collateralDecimals, poolController: actualController, whitelisted, paused },
     balances: { loanTokenAddress: poolInfo.loanToken, collateralTokenAddress: poolInfo.collateralToken, loanToken: loanBalance.toString(), collateralToken: collateralBalance.toString(), totalLiquidity: poolInfo.totalLiquidity.toString(), loanBalanceMinusAvailable: loanBalanceMinusAvailable.toString() },
     settlement: {
       activeCollateral: activeCollateral.toString(),
-      expiredCollateral: expiredCollateral.toString(),
+      expiredCollateral: defaultedCollateral.toString(),
       remainingDefaultCollateral: remainingDefaultCollateral.toString(),
       claimedDefaultCollateral: claimedDefaultCollateral.toString(),
-      remainingRepaymentReserve: remainingRepaymentReserve.toString(),
+      remainingRepaymentReserve: loanBalanceMinusAvailable.toString(),
       claimedOrReinvestedRepayments: claimedOrReinvestedRepayments.toString(),
       scanComplete,
     },
@@ -1117,7 +1062,6 @@ function total(items, token) {
 }
 
 function analyticsSource(manifest, block, retrievedAt) {
-  const retrievalBlock = typeof block.number === "number" ? block.number : Number(BigInt(block.number));
   let apiBaseUrl = null;
   try {
     apiBaseUrl = safeExplorerApiUrl(manifest.network.explorerApiUrl);
@@ -1132,7 +1076,7 @@ function analyticsSource(manifest, block, retrievedAt) {
       "/addresses/{address}/transactions",
     ],
     retrievedAt,
-    retrievalBlock,
+    retrievalBlock: block.number,
     retrievalBlockHash: block.hash,
     fixedAddresses: [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)],
     assumptions: [
@@ -1164,7 +1108,7 @@ function unavailableAnalytics(manifest, block, retrievedAt, reason) {
 async function readReceipt(rpc, hash, budget) {
   consumeAnalyticsBudget(budget);
   const receipt = await rpc.request("eth_getTransactionReceipt", [hash]);
-  if (!isPlainObject(receipt) || !Array.isArray(receipt.logs)) throw new Error(`Receipt unavailable for ${hash}`);
+  if (receipt === null) throw new Error(`Receipt unavailable for ${hash}`);
   if (receipt.status !== undefined && receipt.status !== "0x1") throw new Error(`Transaction ${hash} did not succeed (status ${receipt.status})`);
   return receipt;
 }
@@ -1350,7 +1294,7 @@ function buildLiquidityAnalytics(manifest, poolReports) {
   const groups = new Map();
   for (const pool of poolReports) {
     if (!pool.settlement.scanComplete) throw new Error(`Liquidity committed amount is incomplete for ${pool.id}`);
-    const loanToken = String(pool.config.loanToken).toLowerCase();
+    const loanToken = pool.config.loanToken.toLowerCase();
     const token = Object.values(manifest.tokens).find((item) => sameAddress(item.address, loanToken));
     if (!token) throw new Error(`Liquidity token is not in manifest for ${pool.id}`);
     const key = `${loanToken}:${token.decimals}`;
@@ -1388,16 +1332,16 @@ function buildLiquidityAnalytics(manifest, poolReports) {
 
 // The address pages are complete only if the Explorer has indexed the block of this
 // report. Check that before the pages are read.
-async function assertExplorerIndexed(explorer, block, retrievalBlock, budget) {
+async function assertExplorerIndexed(explorer, block, budget) {
   consumeAnalyticsBudget(budget);
   let indexed;
   try {
-    indexed = await explorer.block(retrievalBlock, budget);
+    indexed = await explorer.block(block.number, budget);
   } catch (error) {
-    throw new Error(`Explorer block ${retrievalBlock} could not be read: ${error.message}`);
+    throw new Error(`Explorer block ${block.number} could not be read: ${error.message}`);
   }
-  if (indexed?.height !== retrievalBlock || String(indexed.hash).toLowerCase() !== block.hash.toLowerCase()) {
-    throw new Error(`Explorer block ${retrievalBlock} does not match RPC block ${block.hash}`);
+  if (indexed?.height !== block.number || String(indexed.hash).toLowerCase() !== block.hash.toLowerCase()) {
+    throw new Error(`Explorer block ${block.number} does not match RPC block ${block.hash}`);
   }
 }
 
@@ -1426,7 +1370,7 @@ async function settleTransactions(rpc, transactions, retrievalBlock, budget) {
   return settled;
 }
 
-async function readAnalytics(rpc, manifest, block, callTag, poolReports, controllerState, controllerEvents, loanEvents, lpPositions, lpOwners, findings, budget = createAnalyticsBudget()) {
+async function readAnalytics(rpc, manifest, block, callTag, poolReports, controllerState, controllerEvents, loanEvents, lpPositions, lpOwners, findings, budget) {
   const retrievedAt = new Date().toISOString();
   const source = analyticsSource(manifest, block, retrievedAt);
   const controller = manifest.contracts.controller.address;
@@ -1465,7 +1409,7 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
     && accounts.every((item) => item.grossRevenue === item.borrowFees && item.balance === item.grossRevenue - item.claimed + item.votes);
   const flows = explained
     ? { byToken: new Map(), collections: [], deposits: [], supplied: 0n }
-    : await readControllerFlows(rpc, manifest, block.number, { voteToken, accounts, rewardSupply: rewardSupplyRead.value, rewardEventTotal }, controllerEvents, feeTransfers, findings, budget);
+    : await readControllerFlows(rpc, manifest, callTag, { voteToken, accounts, rewardSupply: rewardSupplyRead.value, rewardEventTotal }, controllerEvents, feeTransfers, findings, budget);
 
   // Without rewardSupply(), both cases above found nothing that could belong to it.
   const rewardSupply = rewardSupplyRead.value ?? 0n;
@@ -1521,22 +1465,21 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
   const portfolioByToken = new Map();
   for (const poolPosition of lpPositions.pools) {
     const pool = manifest.pools.find((item) => item.id === poolPosition.id);
-    if (!pool) throw new Error(`LP position references unknown pool ${poolPosition.id}`);
     const token = manifest.tokens[pool.loanToken];
     const key = pool.loanToken;
-    const existing = portfolioByToken.get(key) ?? { token: token.symbol, tokenAddress: token.address, decimals: token.decimals, currentPositions: 0, currentShares: 0n, redeemableLiquidity: 0n };
+    const existing = portfolioByToken.get(key) ?? { token: key, tokenAddress: token.address, decimals: token.decimals, currentPositions: 0, currentShares: 0n, redeemableLiquidity: 0n };
     existing.currentPositions += poolPosition.currentPositions;
     existing.currentShares += BigInt(poolPosition.observedShares);
     existing.redeemableLiquidity += BigInt(poolPosition.observedEntitlement);
     portfolioByToken.set(key, existing);
   }
-  const portfolio = [...portfolioByToken.entries()].map(([key, value]) => ({ ...value, token: key, currentShares: value.currentShares.toString(), redeemableLiquidity: value.redeemableLiquidity.toString() }));
+  const portfolio = [...portfolioByToken.values()].map((value) => ({ ...value, currentShares: value.currentShares.toString(), redeemableLiquidity: value.redeemableLiquidity.toString() }));
   const portfolioByOwner = new Map();
   for (const poolPosition of lpPositions.pools) {
     const pool = manifest.pools.find((item) => item.id === poolPosition.id);
     const token = manifest.tokens[pool.loanToken];
     for (const position of poolPosition.positions) {
-      const owner = position.owner.toLowerCase();
+      const { owner } = position;
       const existing = portfolioByOwner.get(owner) ?? { owner, currentPositions: 0, positions: [], redeemableByToken: new Map() };
       existing.currentPositions += 1;
       existing.positions.push({
@@ -1594,13 +1537,12 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
 // The number of transactions per address, failed ones and other calls included. No
 // log shows these, so they come from the Explorer.
 async function readInventory(rpc, explorer, manifest, block, budget) {
-  const retrievalBlock = Number(BigInt(block.number));
-  await assertExplorerIndexed(explorer, block, retrievalBlock, budget);
+  await assertExplorerIndexed(explorer, block, budget);
   const addresses = [];
   const otherByPool = {};
   for (const address of [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)]) {
     const { pages, transactions } = await readExplorerAddressTransactions(explorer, address, { budget });
-    const settled = await settleTransactions(rpc, transactions, retrievalBlock, budget);
+    const settled = await settleTransactions(rpc, transactions, block.number, budget);
     // Every address is a contract, so at least its creation must be listed.
     if (!settled.length) throw new Error(`Explorer lists no transactions for ${address}`);
     const successful = settled.filter((item) => item.result.toLowerCase() === "success");
@@ -1620,7 +1562,7 @@ function display(report) {
   console.log(jsonStringify(report, 2));
 }
 
-function jsonStringify(value, spacing = undefined) {
+function jsonStringify(value, spacing) {
   return JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? item.toString() : item), spacing);
 }
 
@@ -1633,35 +1575,26 @@ Options:
   --max-loans NUMBER  Per-pool loan scan cap (default: 1000)
   --manifest PATH     Manifest path (default: deployments/vinuchain-legacy.json)
   --json              Emit machine-readable JSON only
-  --self-check        Validate manifest and Keccak implementation without RPC
   --help              Show this help
 
 Exit codes: 0 healthy, 2 reconciled but degraded by known legacy risks, 1 accounting mismatch or data that could not be read.`);
 }
 
 export {
-  ADD_LIQUIDITY_TOPIC,
-  ANALYTICS_MAX_REQUESTS,
-  ANALYTICS_TIMEOUT_MS,
   ANALYTICS_CONTROLLER_INTERFACE,
   ANALYTICS_POOL_INTERFACE,
   createAnalyticsBudget,
-  EXPLORER_MAX_PAGES,
-  EXPLORER_MAX_TRANSACTIONS,
   LP_INTERFACE,
   NEW_SUB_POOL_INTERFACE,
-  NEW_SUB_POOL_TOPIC,
   buildLiquidityAnalytics,
   decodeControllerEvents,
   decodeLpOwners,
   decodeNewSubPoolEvents,
   scanContractEvents,
-  keccak256,
   loadManifest,
   lpEntitlement,
   parseAnalyticsTransaction,
   readExplorerAddressTransactions,
-  resolveReadTag,
   safeExplorerApiUrl,
   ExplorerClient,
   oneLine,
@@ -1674,41 +1607,15 @@ export {
   validateManifest,
 };
 
-// The options replace the manifest, fetch and the RPC limits in tests.
-export async function main(argv = process.argv.slice(2), { manifest: testManifest, fetchImpl, rpcOptions } = {}) {
+// The options replace the manifest and fetch in tests.
+export async function main(argv = process.argv.slice(2), { manifest: testManifest, fetchImpl } = {}) {
   const args = parseArgs(argv);
   if (args.help) {
     printHelp();
     return 0;
   }
   const manifest = validateManifest(testManifest ?? loadManifest(args.manifest));
-  if (args.selfCheck) {
-    if (keccak256(Buffer.alloc(0)) !== "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470") throw new Error("Keccak self-check failed");
-    const poolHashes = new Set(manifest.pools.map((pool) => pool.runtimeKeccak.toLowerCase()));
-    if (poolHashes.size !== 1) throw new Error("Pool runtime hashes are not uniform in the manifest");
-    if (manifest.network.observedBlock !== 14707477) throw new Error("Manifest observation block changed without evidence");
-    if (manifest.network.observedBlockTimestamp !== 1788069122) throw new Error("Manifest observation timestamp changed without evidence");
-    for (const fork of ["Shanghai", "Cancun", "Prague", "VinuLatestEVM"]) {
-      if (manifest.network.forkRulesAtLatest?.[fork] !== true) throw new Error(`Manifest fork rule ${fork} is not pinned true`);
-    }
-    const usdtPools = manifest.pools.filter((pool) => pool.collateralToken === "usdt");
-    if (usdtPools.length !== 6) throw new Error("Manifest must identify six USDT-collateral pools");
-    if (usdtPools.filter((pool) => pool.declaredCollateralDecimals !== manifest.tokens[pool.collateralToken].decimals).length !== 2) throw new Error("Manifest must identify two declared/token decimal mismatches");
-    if (manifest.pools.some((pool) => pool.sourceVerification !== "NONE")) throw new Error("Legacy pool source verification must not be claimed");
-    if (manifest.network.eventScanStartBlock !== 100000) throw new Error("Manifest eventScanStartBlock must remain 100000");
-    const observedLoan = manifest.observedLoans?.find((item) => sameAddress(item.pool, "0xB8F54383b78FAb60D2eCedc59B5cde9a6ae655d1") && String(item.loanIdx) === "1");
-    if (observedLoan?.borrower !== "0x9ceaab056d465812c9e0edce6f0f24f4d99ee79a") throw new Error("Manifest wvc-vinu-legacy-1 loan 1 borrower changed without evidence");
-    if (safeRpcOrigin("https://rpc-user:rpc-password@rpc.vinuchain.org/private/secret?api_key=query-secret#fragment-secret") !== "https://rpc.vinuchain.org") throw new Error("RPC URL redaction self-check failed");
-    if (!(() => { try { safeExplorerApiUrl("https://explorer-user:explorer-password@mainnet.vinuexplorer.org/api/v2?api_key=query-secret#fragment-secret"); return false; } catch (_error) { return true; } })()) throw new Error("Explorer credential URL was accepted");
-    if (safeExplorerApiUrl("http://localhost:8545/api/v2") !== "http://localhost:8545/api/v2") throw new Error("Local Explorer URL self-check failed");
-    if (!(() => { try { safeExplorerApiUrl("http://mainnet.vinuexplorer.org/api/v2"); return false; } catch (_error) { return true; } })()) throw new Error("Non-TLS Explorer URL was accepted");
-    const result = { status: "PASS", manifest: args.manifest, observedBlock: manifest.network.observedBlock, observedBlockTimestamp: manifest.network.observedBlockTimestamp, pools: manifest.pools.length, usdtPools: usdtPools.length, decimalMismatches: 2, sourceVerification: "NONE_FOR_POOLS", keccak: "PASS" };
-    if (args.json) console.log(jsonStringify(result));
-    else console.log(`Legacy reconciliation self-check passed (${manifest.pools.length} pools; ${usdtPools.length} USDT pools; 2 declared/token decimal mismatches; Keccak-256 verified).`);
-    return 0;
-  }
-
-  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl, { fetchImpl, ...rpcOptions });
+  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl, { fetchImpl });
   const explorerOptions = { fetchImpl, stats: { requests: 0, retries: 0, waitedMs: 0 } };
   try {
     return await reconcile(args, manifest, rpc, explorerOptions);
@@ -1724,19 +1631,18 @@ export async function main(argv = process.argv.slice(2), { manifest: testManifes
 }
 
 async function reconcile(args, manifest, rpc, explorerOptions) {
-  const tag = blockTag(args.block);
+  const requestedBlock = args.block === undefined ? undefined : blockTag(args.block);
   const maxLoans = Number(args.maxLoans ?? 1000);
   if (!Number.isInteger(maxLoans) || maxLoans < 0 || maxLoans > 100_000) throw new Error("--max-loans must be an integer from 0 to 100000");
   const findings = [];
   const chainId = Number(await rpc.request("eth_chainId", []));
   compare(findings, "rpc.chainId", manifest.network.chainId, chainId, "WRONG_CHAIN");
-  const blockNumberHex = tag === "latest" ? await rpc.request("eth_blockNumber", []) : tag;
-  const block = await rpc.request("eth_getBlockByNumber", [blockNumberHex, false]);
-  if (!block) throw new Error(`Block not found: ${blockNumberHex}`);
-  const blockNumber = Number(BigInt(block.number));
-  const blockTimestamp = BigInt(block.timestamp);
   // Resolve the head once so all reads in this report describe one chain state.
-  const callTag = resolveReadTag(args.block, blockNumberHex);
+  const callTag = requestedBlock ?? await rpc.request("eth_blockNumber", []);
+  const rpcBlock = await rpc.request("eth_getBlockByNumber", [callTag, false]);
+  if (!rpcBlock) throw new Error(`Block not found: ${callTag}`);
+  const blockTimestamp = BigInt(rpcBlock.timestamp);
+  const block = { number: Number(BigInt(rpcBlock.number)), hash: rpcBlock.hash, timestamp: Number(blockTimestamp) };
   const runtime = {};
   for (const [key, item] of Object.entries(manifest.contracts)) runtime[key] = await readRuntime(rpc, item, `contracts.${key}`, callTag, findings);
   const tokens = {};
@@ -1771,7 +1677,7 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   }
   const pools = [];
   for (const pool of manifest.pools) pools.push(await readPool(rpc, pool, manifest, callTag, blockTimestamp, maxLoans, findings));
-  const scan = await scanContractEvents(rpc, manifest, blockNumberHex);
+  const scan = await scanContractEvents(rpc, manifest, callTag);
   const events = decodeNewSubPoolEvents(scan, manifest, findings);
   const { lpPositions, lpOwners } = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, scan, findings);
   const controllerAnalyticsEvents = decodeControllerEvents(scan, manifest);
@@ -1803,7 +1709,7 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   const report = {
     manifest: { path: args.manifest, generation: manifest.network.generation, observedBlock: manifest.network.observedBlock },
     rpc: { url: rpc.url, chainId },
-    block: { number: blockNumber, hash: block.hash, timestamp: Number(blockTimestamp) },
+    block,
     contracts: runtime,
     tokens,
     controller: controllerState,
@@ -1821,7 +1727,7 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   for (const { severity, code, scope, expected, actual } of findings) {
     if (severity === "error") console.error(`reconcile-legacy: error ${oneLine(`${code} ${scope}: expected ${expected}, got ${actual}`)}`);
   }
-  return errors > 0 ? 1 : warnings > 0 || manifest.knownRisks?.length ? 2 : 0;
+  return status === "HEALTHY" ? 0 : status === "DEGRADED" ? 2 : 1;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
