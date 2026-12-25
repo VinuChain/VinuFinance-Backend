@@ -81,6 +81,7 @@ jobs:
           if [ "$exit_code" -eq 0 ] || [ "$exit_code" -eq 2 ]; then
             echo "Legacy reconciliation completed with exit $exit_code."
           else
+            cat "$RUNNER_TEMP/legacy-reconciliation.stderr"
             echo "::error::Legacy reconciliation failed with exit $exit_code; inspect the JSON and stderr artifacts."
             exit "$exit_code"
           fi

@@ -10,6 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -34,6 +35,15 @@ const EXPLORER_MAX_RESPONSE_BYTES = 2_000_000;
 const EXPLORER_MAX_RAW_INPUT_BYTES = 64 * 1024;
 const ANALYTICS_MAX_REQUESTS = 2_000;
 const ANALYTICS_TIMEOUT_MS = 120_000;
+const RPC_TIMEOUT_MS = 20_000;
+// Total time for all RPC reads, waits included. It must stay well inside the
+// workflow's 30-minute job timeout, so the script can report its own failure.
+const RPC_TOTAL_MS = 15 * 60_000;
+// The public RPC answers HTTP 429 when it limits requests. Without Retry-After
+// the waits are 1, 2, 4, 8, 16, 32 and 60 seconds, plus up to 25% jitter.
+const RPC_MAX_ATTEMPTS = 8;
+const RPC_BACKOFF_MS = 1_000;
+const RPC_MAX_BACKOFF_MS = 60_000;
 const UINT256_MAX_DECIMAL = ((1n << 256n) - 1n).toString();
 const PRODUCTION_EXPLORER_ORIGIN = "https://mainnet.vinuexplorer.org";
 const EXPLORER_RESULT_VALUES = new Set(["success", "error", "failed", "reverted", "awaiting_internal_transactions", "pending"]);
@@ -173,15 +183,17 @@ function validTokenDecimals(value) {
   return validDecimal(value) && value.length <= 3 && Number(value) <= 255;
 }
 
-function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs = ANALYTICS_TIMEOUT_MS) {
+// waitedMs reports the time spent waiting out RPC rate limits. The RPC client
+// limits those waits itself, so they do not count against this budget.
+function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs = ANALYTICS_TIMEOUT_MS, waitedMs = () => 0) {
   if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("Analytics request budget must be a positive integer");
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error("Analytics time budget must be a positive integer");
-  return { startedAt: Date.now(), requests: 0, maxRequests, timeoutMs };
+  return { startedAt: Date.now() - waitedMs(), requests: 0, maxRequests, timeoutMs, waitedMs };
 }
 
 function consumeAnalyticsBudget(budget) {
   if (!budget) return;
-  if (Date.now() - budget.startedAt >= budget.timeoutMs) throw new Error(`Analytics request budget exceeded ${budget.timeoutMs}ms`);
+  if (Date.now() - budget.waitedMs() - budget.startedAt >= budget.timeoutMs) throw new Error(`Analytics request budget exceeded ${budget.timeoutMs}ms`);
   budget.requests += 1;
   if (budget.requests > budget.maxRequests) throw new Error(`Analytics request budget exceeded ${budget.maxRequests} requests`);
 }
@@ -392,32 +404,98 @@ function validateManifest(manifest) {
   return manifest;
 }
 
+// Retry-After is either a number of seconds or an HTTP date.
+function retryAfterMs(value, now = Date.now()) {
+  const text = String(value ?? "").trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1_000;
+  const date = Date.parse(text);
+  return Number.isNaN(date) ? 0 : Math.max(0, date - now);
+}
+
 class RpcClient {
-  constructor(url, timeoutMs = 20_000) {
+  constructor(url, {
+    timeoutMs = RPC_TIMEOUT_MS,
+    totalMs = RPC_TOTAL_MS,
+    maxAttempts = RPC_MAX_ATTEMPTS,
+    backoffMs = RPC_BACKOFF_MS,
+    fetchImpl = globalThis.fetch,
+  } = {}) {
     const parsed = new URL(url);
     if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw new Error("RPC URL must be an https/http URL without credentials");
     this.requestUrl = parsed.toString();
     this.url = safeRpcOrigin(parsed);
     this.timeoutMs = timeoutMs;
+    this.totalMs = totalMs;
+    this.deadline = Date.now() + totalMs;
+    this.maxAttempts = maxAttempts;
+    this.backoffMs = backoffMs;
+    this.fetchImpl = fetchImpl;
     this.nextId = 1;
+    this.resumeAt = 0;
+    this.waitedMs = 0;
+    this.failure = undefined;
+    this.stop = new AbortController();
+  }
+
+  // The first transport failure ends the run. Callers that catch request errors
+  // cannot hide it, because later requests and assertReadable() throw it again.
+  // A JSON-RPC error is different: it is the node's answer, such as a revert.
+  fail(message) {
+    this.failure ??= new Error(message);
+    this.stop.abort();
+    return this.failure;
+  }
+
+  assertReadable() {
+    if (this.failure) throw this.failure;
+  }
+
+  // Requests that run in parallel share one pause, so none of them calls the
+  // endpoint before the time it asked for.
+  pauseUntil(time) {
+    if (time <= this.resumeAt) return;
+    this.waitedMs += time - Math.max(Date.now(), this.resumeAt);
+    this.resumeAt = time;
+  }
+
+  async waitForRateLimit() {
+    while (!this.failure && Date.now() < this.resumeAt) {
+      // fail() ends the wait early, and assertReadable() then reports why.
+      await delay(this.resumeAt - Date.now(), undefined, { signal: this.stop.signal }).catch(() => {});
+    }
+    this.assertReadable();
   }
 
   async request(method, params) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const response = await fetch(this.requestUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: this.nextId++, method, params }),
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(`RPC HTTP ${response.status}`);
-      const payload = await response.json();
-      if (payload.error) throw new Error(`RPC ${payload.error.code}: ${payload.error.message}`);
-      return payload.result;
-    } finally {
-      clearTimeout(timer);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: this.nextId++, method, params });
+    for (let attempt = 1; ; attempt += 1) {
+      await this.waitForRateLimit();
+      const remainingMs = this.deadline - Date.now();
+      if (remainingMs <= 0) throw this.fail(`RPC reads exceeded the total limit of ${this.totalMs}ms`);
+      let response;
+      let payload;
+      try {
+        response = await this.fetchImpl(this.requestUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+          signal: AbortSignal.timeout(Math.min(this.timeoutMs, remainingMs)),
+        });
+        if (response.ok) payload = await response.json();
+        else await response.body?.cancel();
+      } catch (error) {
+        throw this.fail(`RPC ${method} could not be read: ${error.message}`);
+      }
+      if (response.ok) {
+        if (payload?.error) throw new Error(`RPC ${payload.error.code}: ${payload.error.message}`);
+        return payload?.result;
+      }
+      if (response.status !== 429) throw this.fail(`RPC HTTP ${response.status}`);
+      if (attempt >= this.maxAttempts) throw this.fail(`RPC HTTP 429: still rate limited after ${attempt} attempts of ${method}`);
+      const backoffMs = Math.min(this.backoffMs * 2 ** (attempt - 1), RPC_MAX_BACKOFF_MS) * (1 + Math.random() / 4);
+      const resumeAt = Date.now() + Math.max(backoffMs, retryAfterMs(response.headers.get("retry-after")));
+      if (resumeAt >= this.deadline) throw this.fail(`RPC HTTP 429: the next retry of ${method} would exceed the total limit of ${this.totalMs}ms`);
+      this.pauseUntil(resumeAt);
     }
   }
 
@@ -1519,7 +1597,7 @@ Options:
   --self-check        Validate manifest and Keccak implementation without RPC
   --help              Show this help
 
-Exit codes: 0 healthy, 2 reconciled but degraded by known legacy risks, 1 RPC or accounting mismatch.`);
+Exit codes: 0 healthy, 2 reconciled but degraded by known legacy risks, 1 accounting mismatch or data that could not be read.`);
 }
 
 export {
@@ -1548,6 +1626,8 @@ export {
   readNewSubPoolEvents,
   resolveReadTag,
   safeExplorerApiUrl,
+  retryAfterMs,
+  RpcClient,
   safeRpcOrigin,
   simulateLpExit,
   unavailableAnalytics,
@@ -1556,7 +1636,8 @@ export {
   validateManifest,
 };
 
-export async function main(argv = process.argv.slice(2)) {
+// options replaces fetch and the RPC limits in tests.
+export async function main(argv = process.argv.slice(2), { fetchImpl, rpcOptions } = {}) {
   const args = parseArgs(argv);
   if (args.help) {
     printHelp();
@@ -1589,7 +1670,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
 
-  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl);
+  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl, { fetchImpl, ...rpcOptions });
   const tag = blockTag(args.block);
   const maxLoans = Number(args.maxLoans ?? 1000);
   if (!Number.isInteger(maxLoans) || maxLoans < 0 || maxLoans > 100_000) throw new Error("--max-loans must be an integer from 0 to 100000");
@@ -1639,24 +1720,28 @@ export async function main(argv = process.argv.slice(2)) {
   for (const pool of manifest.pools) pools.push(await readPool(rpc, pool, manifest, callTag, blockTimestamp, maxLoans, findings));
   const events = await readNewSubPoolEvents(rpc, manifest, blockNumberHex, findings);
   const lpPositions = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, blockNumberHex, findings);
-  const analyticsBudget = createAnalyticsBudget();
+  const analyticsBudget = createAnalyticsBudget(undefined, undefined, () => rpc.waitedMs);
   let controllerAnalyticsEvents;
   try {
     controllerAnalyticsEvents = await readControllerAnalyticsEvents(rpc, manifest, blockNumberHex, findings, analyticsBudget);
   } catch (error) {
-    addFinding(findings, "warning", "CONTROLLER_ANALYTICS_EVENTS_UNAVAILABLE", "controller.analyticsEvents", "bounded RPC event scan", error.message);
+    addFinding(findings, "error", "CONTROLLER_ANALYTICS_EVENTS_UNAVAILABLE", "controller.analyticsEvents", "bounded RPC event scan", error.message);
   }
   let analytics;
   try {
     if (!manifest.network.explorerApiUrl) throw new Error("Manifest does not provide network.explorerApiUrl");
     if (!controllerAnalyticsEvents) throw new Error("Controller analytics event scan was unavailable");
     if (args.block !== undefined) throw new Error("Explorer address transaction pages are head-indexed; exact historical analytics requires a block-indexed source");
-    const explorer = new ExplorerClient(manifest.network.explorerApiUrl);
+    const explorer = new ExplorerClient(manifest.network.explorerApiUrl, undefined, fetchImpl);
     analytics = await readAnalytics(rpc, explorer, manifest, block, callTag, pools, controllerState, controllerAnalyticsEvents, lpPositions, findings, analyticsBudget);
   } catch (error) {
     analytics = unavailableAnalytics(manifest, block, new Date().toISOString(), error.message);
-    addFinding(findings, "warning", "ANALYTICS_UNAVAILABLE", "analytics", "complete bounded Explorer/RPC reconciliation", error.message);
+    // A historical --block run never has analytics. A head run without them did
+    // not read all of its data, so it must not exit like a complete one.
+    const severity = args.block === undefined ? "error" : "warning";
+    addFinding(findings, severity, "ANALYTICS_UNAVAILABLE", "analytics", "complete bounded Explorer/RPC reconciliation", error.message);
   }
+  rpc.assertReadable();
   const knownRiskCodes = new Set(findings.filter((finding) => finding.severity === "warning").map((finding) => finding.code));
   const errors = findings.filter((finding) => finding.severity === "error").length;
   const warnings = findings.filter((finding) => finding.severity === "warning").length;

@@ -38,7 +38,9 @@ reconciliation also has a 2,000-request and 120-second network budget. A
 malformed or oversized response, failed transfer/receipt read, unsupported
 historical block, or provider failure returns
 `analytics.availability: "UNAVAILABLE"`; unavailable
-metrics are omitted and never converted to zero. If the Explorer transfer
+metrics are omitted and never converted to zero. On a head run this is an error
+finding, and the command exits 1. A historical `--block` run never has analytics,
+so there it stays a warning. If the Explorer transfer
 endpoint fails, the reconciler uses read-only `trace_transaction` for the
 specific already-discovered transaction and fails closed if that also fails.
 Transfer rows must remain bound to their requested transaction, use the
@@ -51,6 +53,15 @@ external index. This slice intentionally has a `ponytail:` ceiling at the
 manifest's fixed legacy address set and VinuExplorer v2 schema; a new
 deployment generation requires a new address registry and separately reviewed
 provider/schema adapter.
+
+**RPC limits.** When the RPC answers HTTP 429, the reconciler waits and sends the
+same request again, up to 8 attempts. It waits 1 to 75 seconds, or as long as
+`Retry-After` asks if that is longer. All RPC reads together, waits included,
+have a limit of 15 minutes, inside the workflow's 30. These waits do not count
+towards the 120-second analytics budget. If the attempts or the time run out, or
+the RPC fails in another way (other HTTP errors, timeouts, invalid responses), the
+command prints the reason, writes no report and exits 1. A read without a
+valid answer is never reported as a reverted exit, a zero or a warning.
 
 This is a current-deployment analytics ledger, not a generic historical
 claims-liability engine. It reports the bounded `Reward` and `TokenClaimed`

@@ -114,6 +114,9 @@ jobs:
       - name: Test dependency audit policy
         run: node --test scripts/audit_gate.test.js
 
+      - name: Test the legacy reconciler (fake RPC, no network)
+        run: yarn test:reconcile:legacy
+
       - name: Validate VinuExplorer chain registration (no submission)
         run: yarn verify:network
 
