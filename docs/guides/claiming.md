@@ -322,6 +322,10 @@ in this pool.
 The batch doesn't start at your `fromLoanIdx`, or runs past the current loan
 count. Loans you already claimed are before `fromLoanIdx`.
 
+### "Non-consecutive loan indices."
+
+The batch skips a loan. List every index in order.
+
 ### Gas too high
 
 Claim fewer loans per call.

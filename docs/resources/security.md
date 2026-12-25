@@ -188,11 +188,9 @@ await controller.vote(proposalIdx);
 
 ### Emergency Withdrawal
 
-The EmergencyWithdrawal contract provides last-resort fund recovery:
-
-1. **Only for extreme emergencies** - Pool contract catastrophically broken
-2. **Requires escrow setup** - Manual process
-3. **Full audit trail** - All actions logged
+EmergencyWithdrawal lets an escrow the user approved in advance remove their
+liquidity and send it to the user's own wallet. It can't help if the pool's
+`removeLiquidity` fails or the wallet is lost.
 
 See [EmergencyWithdrawal Reference](../reference/contracts/emergency-withdrawal.md).
 

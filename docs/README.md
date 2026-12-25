@@ -79,6 +79,8 @@ run an [older version](deployment/legacy-vinuchain.md). On those:
 * Pausing a pool stops only borrowing. Deposits and claim reinvestment still work.
 * A pool works without being whitelisted.
 * An emergency withdrawal approval stays active until the user removes it.
+* The vote token is WVC, not VINU, and the pools pay no LP rewards.
+* The pools lend WVC or VINU. USDT is only used as collateral.
 
 ## Based On
 

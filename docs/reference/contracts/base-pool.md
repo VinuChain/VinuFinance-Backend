@@ -109,7 +109,7 @@ function removeLiquidity(
 ) external
 ```
 
-Removes liquidity by burning LP shares.
+Removes liquidity by burning LP shares. The tokens go to the caller.
 
 **Parameters:**
 
