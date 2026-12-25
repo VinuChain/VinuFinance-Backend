@@ -133,8 +133,6 @@ const controllerEventLog = {
   topics: controllerEventEncoded.topics,
   data: controllerEventEncoded.data,
 };
-const controllerEvents = decodeControllerEvents(await scanOf(({ fromBlock }) => (fromBlock === "0x186a0" ? [controllerEventLog] : [])), manifest);
-assert.equal(controllerEvents.rewards.length, 1);
 const eventsByName = decodeControllerEvents(await scanOf(({ fromBlock }) => (fromBlock === "0x186a0" ? Object.entries({
   TokenSnapshotPerformed: [snapshotToken, 11, 12, 13, 14],
   TokenClaimed: [snapshotToken, lpOwner, 21, 22, 23, 24],

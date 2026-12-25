@@ -86,7 +86,7 @@ export const SHARES = 1_000n;
 export const COLLATERAL = 700n;
 export const FEE = 7n;
 export const hex = (value) => `0x${BigInt(value).toString(16)}`;
-const words = (...values) => `0x${values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("")}`;
+export const words = (...values) => `0x${values.map((value) => BigInt(value).toString(16).padStart(64, "0")).join("")}`;
 const selectors = new Map();
 export const selectorOf = (signature) => {
   if (!selectors.has(signature)) selectors.set(signature, id(signature).slice(0, 10));

@@ -19,6 +19,7 @@ import {
   same,
   selectorOf,
   virtualTime,
+  words,
 } from "./reconcile-legacy.fake.mjs";
 import { ANALYTICS_POOL_INTERFACE } from "./reconcile-legacy.mjs";
 
@@ -28,14 +29,13 @@ const { wvc } = manifest.tokens;
 const finding = (code, scope, expected, actual) => ({ severity: "error", code, scope, expected, actual });
 const mismatch = (scope, expected, actual) => finding("RECONCILIATION_MISMATCH", scope, expected, actual);
 const errorsOf = (run) => run.report.findings.filter(({ severity }) => severity === "error");
-const encode = (value) => BigInt(value).toString(16).padStart(64, "0");
 
 // Replaces one 32-byte word in the answer to a call. change(old) returns the new value.
 const editWord = ({ address }, signature, index, change, argument = "") => (_index, { method, params: [request] }, _init, answer) => {
   if (method !== "eth_call" || !same(request.to, address) || !request.data.startsWith(selectorOf(signature)) || !request.data.endsWith(argument)) return undefined;
   const result = answer();
   const start = 2 + index * 64;
-  return ok(`${result.slice(0, start)}${encode(change(BigInt(`0x${result.slice(start, start + 64)}`)))}${result.slice(start + 64)}`);
+  return ok(`${result.slice(0, start)}${words(change(BigInt(`0x${result.slice(start, start + 64)}`))).slice(2)}${result.slice(start + 64)}`);
 };
 
 async function failsWith(t, options, expected) {
@@ -119,7 +119,7 @@ test("a pool with an unknown token, or not on the whitelist, is an error", async
   await failsWith(t, { intercept: editWord(controller, "poolWhitelisted(address)", 0, () => 0, lpPool.address.slice(2).toLowerCase()) }, [finding("POOL_NOT_WHITELISTED", `${lpPool.id}.poolWhitelisted`, true, false)]);
 
   // The unknown token has the balance that the known one would have.
-  const swapToken = (index, balance) => (...request) => (same(request[1].params[0]?.to ?? "", UNKNOWN) ? ok(`0x${encode(balance)}`) : editWord(lpPool, "getPoolInfo()", index, () => UNKNOWN)(...request));
+  const swapToken = (index, balance) => (...request) => (same(request[1].params[0]?.to ?? "", UNKNOWN) ? ok(words(balance)) : editWord(lpPool, "getPoolInfo()", index, () => UNKNOWN)(...request));
   const loanScope = `${lpPool.id}.loanToken`;
   await failsWith(t, { intercept: swapToken(0, LIQUIDITY) }, [
     mismatch(loanScope, manifest.tokens[lpPool.loanToken].address, UNKNOWN),
