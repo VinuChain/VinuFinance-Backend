@@ -1,15 +1,26 @@
 name: CI
 
+# Branches are tested through their pull request. A branch gets no automatic CI
+# without an open one, or while it conflicts with its base: GitHub does not start
+# pull_request runs then. Start a run by hand (workflow_dispatch) in those cases.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
     branches: ["**"]
+  workflow_dispatch:
 
-# Cancel superseded runs on the same ref to save runner minutes.
+# Least privilege: every job only reads the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that PR's older run. Each push to main
+# and each manual run gets its own group (run_id), so it is never cancelled,
+# dropped while queued, or held behind another run. No job uses always(), so a
+# cancelled run stops at once.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Compile + the inherited MYSO core / delta suite (Hardhat).
@@ -27,16 +38,18 @@ jobs:
   hardhat:
     name: hardhat-tests (REWARD_COEFFICIENT=${{ matrix.reward_coefficient }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         reward_coefficient: ["0", "1000000000000000"] # 0 and 1e15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
+          cache: yarn
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -53,10 +66,28 @@ jobs:
         if: matrix.reward_coefficient == '1000000000000000'
         run: yarn test:deployment
 
+  # Production coverage and its gate, at the realistic non-zero reward
+  # coefficient. `yarn coverage` runs its own preprocess, compile and full test
+  # suite, so it needs nothing from the hardhat legs. Thresholds live in
+  # scripts/check_coverage.js.
+  coverage:
+    name: production-coverage-gate (REWARD_COEFFICIENT=1000000000000000)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
       - name: Production coverage and gate
-        if: matrix.reward_coefficient == '1000000000000000'
         env:
-          REWARD_COEFFICIENT: ${{ matrix.reward_coefficient }}
+          REWARD_COEFFICIENT: "1000000000000000"
         run: yarn coverage && yarn coverage:gate
 
   # Dependency audit gate. Runtime dependencies are audited separately from
@@ -64,10 +95,13 @@ jobs:
   dependency-audit:
     name: dependency-audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v6
+      # No yarn cache here on purpose: yarn does not re-hash cached packages, so
+      # this job downloads every package and checks it against yarn.lock.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
 
@@ -103,17 +137,19 @@ jobs:
   foundry:
     name: foundry-reward-invariants
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
         with:
           version: v1.5.1
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
+          cache: yarn
 
       # The Foundry harness imports @openzeppelin from node_modules.
       - name: Install node dependencies (for OpenZeppelin remapping)
@@ -143,9 +179,12 @@ jobs:
   slither:
     name: slither-static-analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No yarn cache here on purpose: yarn does not re-hash cached packages, so
+      # this job downloads every package and checks it against yarn.lock.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
       - name: Install node dependencies (for OpenZeppelin imports)
@@ -153,7 +192,7 @@ jobs:
       - name: Compile (hardhat) so Slither reuses the verified build
         run: npx hardhat compile
       - name: Run Slither
-        uses: crytic/slither-action@v0.4.1
+        uses: crytic/slither-action@4fd765aeef19915d04ddf0be90c2930036a774d8 # v0.4.1
         with:
           slither-config: slither.config.json
           fail-on: high
