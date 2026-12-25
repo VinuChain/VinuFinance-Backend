@@ -4745,9 +4745,9 @@ describe('test BasePool', function () {
     
                     const shares2 = Math.floor(repaymentAmount / (liquidity - loanAmount - loanAmount2) * shares)
     
-                    // Note that although claiming the second loan is done after claimining the first loan, the liqudiity isn't
-                    // already updated with repaymentAmount. That's because the contract first computes all the repayments and
-                    // then deposits the new liquidity at the end
+                    // One group: all repayments are computed before the new liquidity is deposited.
+                    // Two groups: the first is already deposited, but the price of a share has not
+                    // changed, so the second buys the same number.
                     const shares3 = Math.floor(repaymentAmount2 / (liquidity - loanAmount - loanAmount2) * (shares))
     
                     await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)

@@ -3,11 +3,13 @@
 const assert = require("assert");
 const { vinuExplorerChain, vinuTestnetExplorerChain } = require("./vinuexplorer_config");
 
-assert.strictEqual(vinuExplorerChain.chainId, 207);
-assert.strictEqual(vinuTestnetExplorerChain.chainId, 206);
-for (const { network, urls } of [vinuExplorerChain, vinuTestnetExplorerChain]) {
-  assert.match(urls.browserURL, /^https:\/\/[a-z]+\.vinuexplorer\.org$/, network);
-  assert.strictEqual(urls.apiURL, `${urls.browserURL}/api`, network);
+// A swapped or mistyped host would send a verification to the wrong explorer.
+for (const [chain, chainId, network, host] of [
+  [vinuExplorerChain, 207, "vinuchain", "mainnet"],
+  [vinuTestnetExplorerChain, 206, "vinuchainTestnet", "testnet"],
+]) {
+  const browserURL = `https://${host}.vinuexplorer.org`;
+  assert.deepStrictEqual(chain, { network, chainId, urls: { apiURL: `${browserURL}/api`, browserURL } });
 }
 
 console.log(JSON.stringify({
