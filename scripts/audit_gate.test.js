@@ -136,12 +136,15 @@ test("accepts lower severities and reports each advisory with its paths", () => 
   const result = runRecords([
     advisory({ ...moderate, findings: [{ paths: ["a>example"] }] }),
     advisory({ ...moderate, findings: [{ paths: ["a>example", "b>example"] }] }),
+    // One advisory can cover several ranges of a package, and several packages.
+    advisory({ ...moderate, vulnerable_versions: ">=3.0.0 <3.1.0", patched_versions: ">=3.1.0" }),
+    advisory({ ...moderate, module_name: "example-fork", findings: [{ paths: ["c>example-fork"] }] }),
     advisory({ severity: "low", github_advisory_id: "GHSA-other", findings: undefined }),
-    summary({ moderate: 2, low: 1 }),
+    summary({ moderate: 4, low: 1 }),
   ]);
   assert.equal(result.status, 0);
   const report = JSON.parse(result.stdout);
-  assert.equal(report.summary.vulnerabilities.moderate, 2);
+  assert.equal(report.summary.vulnerabilities.moderate, 4);
   assert.deepEqual(report.lowerSeverity, [
     {
       module: "example",
@@ -150,6 +153,22 @@ test("accepts lower severities and reports each advisory with its paths", () => 
       patched: ">=2.0.0",
       findings: 2,
       paths: ["a>example", "b>example"],
+    },
+    {
+      module: "example",
+      severity: "moderate",
+      advisory: "GHSA-test",
+      patched: ">=3.1.0",
+      findings: 1,
+      paths: ["dev-tool>example"],
+    },
+    {
+      module: "example-fork",
+      severity: "moderate",
+      advisory: "GHSA-test",
+      patched: ">=2.0.0",
+      findings: 1,
+      paths: ["c>example-fork"],
     },
     { module: "example", severity: "low", advisory: "GHSA-other", patched: "<0.0.0", findings: 1, paths: [] },
   ]);
