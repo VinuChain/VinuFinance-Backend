@@ -416,7 +416,8 @@ test("an unreadable or invalid event scan ends a run, with --block too", async (
     assert.match((await at(scans[0], rpcError(-32000, "query timeout"))).error.message, /RPC -32000: query timeout/);
     assert.match((await at(scans[0], ok([{ address: OWNER }]))).error.message, /^Event log 0 is invalid: it has an unexpected emitter$/);
     const transfers = await at(scans[6], ok([{ address: OWNER }]));
-    assert.deepEqual([transfers.code, transfers.report.analytics.reason], [args.length ? 2 : 1, "Event log 0 is invalid: it has an unexpected emitter"]);
+    assert.equal(transfers.error.message, "Event log 0 is invalid: it has an unexpected emitter");
+    assert.deepEqual(transfers.output, []);
   }
 });
 

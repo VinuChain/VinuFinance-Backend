@@ -419,6 +419,8 @@ const EVM_FAILURE_RE = /^(execution reverted(: .*)?|out of gas|contract creation
 const isEvmFailure = ({ code, rpcMessage }) => (code === 3 && rpcMessage.startsWith("execution reverted")) || (code === -32000 && EVM_FAILURE_RE.test(rpcMessage));
 // trie/errors.go: the node does not hold the state for the requested block.
 const isMissingTrieNode = ({ code, rpcMessage }) => code === -32000 && /^missing trie node\b/.test(rpcMessage);
+// The node refuses a range with more matching logs than its limit.
+const isTooManyResults = ({ code, rpcMessage }) => code === -32000 && /^query returned too many results\b/.test(rpcMessage);
 // go-vinu has no such error. Gateways in front of a node use these.
 const isRateLimit = (error) => !isEvmFailure(error) && (error.code === -32005 || error.code === 429 || /rate.?limit|too many requests/i.test(error.rpcMessage));
 
@@ -623,8 +625,9 @@ function validateLog(log, filter, fromBlock, toBlock) {
 
 const logId = ({ transactionHash, logIndex }) => `${transactionHash.toLowerCase()}:${BigInt(logIndex)}`;
 
-// Reads all logs of a filter up to a block, in ranges that the public RPC accepts.
-// An invalid log ends the run: the read did not give valid data.
+// Reads all logs of a filter up to a block, in ranges that the public RPC accepts. A
+// range with too many logs for one answer is halved. An invalid log ends the run: the
+// read did not give valid data.
 async function scanLogs(rpc, manifest, toBlockHex, filter, budget) {
   const firstBlock = BigInt(manifest.network.eventScanStartBlock);
   const lastBlock = BigInt(toBlockHex);
@@ -634,19 +637,35 @@ async function scanLogs(rpc, manifest, toBlockHex, filter, budget) {
   if (chunks > MAX_EVENT_CHUNKS) throw new Error(`Event scan cap exceeded at ${chunks} chunks`);
   const logs = [];
   const seen = new Set();
-  for (let start = firstBlock; start <= lastBlock; start += size) {
-    const end = start + size - 1n < lastBlock ? start + size - 1n : lastBlock;
+  let requests = 0;
+  const readRange = async (start, end) => {
     consumeAnalyticsBudget(budget);
-    for (const log of await rpc.request("eth_getLogs", [{ ...filter, fromBlock: blockTag(start.toString()), toBlock: blockTag(end.toString()) }])) {
+    requests += 1;
+    if (requests > MAX_EVENT_CHUNKS) throw rpc.fail(`Event scan cap exceeded at ${requests} requests`);
+    let answer;
+    try {
+      answer = await rpc.request("eth_getLogs", [{ ...filter, fromBlock: blockTag(start.toString()), toBlock: blockTag(end.toString()) }], isTooManyResults);
+    } catch (error) {
+      if (!(error instanceof RpcError)) throw error;
+      if (start === end) throw rpc.fail(`Block ${start} alone has too many logs for one answer: ${error.message}`);
+      const middle = (start + end) / 2n;
+      await readRange(start, middle);
+      await readRange(middle + 1n, end);
+      return;
+    }
+    for (const log of answer) {
       try {
         validateLog(log, filter, start, end);
         if (seen.has(logId(log))) throw new Error("it was returned more than once");
       } catch (error) {
-        throw new Error(`Event log ${logs.length} is invalid: ${error.message}`);
+        throw rpc.fail(`Event log ${logs.length} is invalid: ${error.message}`);
       }
       seen.add(logId(log));
       logs.push(log);
     }
+  };
+  for (let start = firstBlock; start <= lastBlock; start += size) {
+    await readRange(start, start + size - 1n < lastBlock ? start + size - 1n : lastBlock);
   }
   return { range: { fromBlock: Number(firstBlock), toBlock: Number(lastBlock), chunkSize: EVENT_CHUNK_SIZE, chunks }, logs };
 }
@@ -934,7 +953,7 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
     });
   }
 
-  return {
+  const lpPositions = {
     events: {
       fromBlock: eventReport.fromBlock,
       toBlock: eventReport.toBlock,
@@ -947,6 +966,7 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
     currentPositions,
     pools: byPool,
   };
+  return { lpPositions, lpOwners: [...historicalOwnerSet] };
 }
 
 async function readPool(rpc, pool, manifest, tag, blockTimestamp, maxLoans, findings) {
@@ -1211,6 +1231,37 @@ async function readBorrowRecords(rpc, manifest, borrows, findings, budget) {
   return { records, feeTransfers };
 }
 
+// A missing event looks like a plain transfer, which is no error. So the Controller's
+// events must match what its state counts. checkRewards does the same for rewards.
+async function checkControllerEvents(rpc, manifest, callTag, controllerEvents, findings) {
+  const controller = manifest.contracts.controller.address;
+  const mismatches = [];
+  const check = (code, scope, expected, actual) => {
+    if (expected === actual) return;
+    addFinding(findings, "error", code, scope, expected, actual);
+    mismatches.push(scope);
+  };
+  const votes = total(controllerEvents.depositedVoteTokens) - total(controllerEvents.withdrawnVoteTokens);
+  check("ANALYTICS_VOTE_EVENTS_MISMATCH", "controller.voteTokenTotalSupply", await readUint(rpc, controller, "voteTokenTotalSupply()", [], callTag), votes);
+  for (const [key, { address }] of Object.entries(manifest.tokens)) {
+    const events = controllerEvents.snapshots.filter((item) => sameAddress(item.token, address));
+    check("ANALYTICS_SNAPSHOT_EVENTS_MISMATCH", `controller.${key}.numTokenSnapshots`, await readUint(rpc, controller, "numTokenSnapshots(address)", [{ type: "address", value: address }], callTag), BigInt(events.length));
+  }
+  if (mismatches.length) throw new Error(`Controller events do not match its state: ${mismatches.join(", ")}`);
+}
+
+// Every reward that was given out is either collected or still in a rewardBalance.
+async function checkRewards(rpc, manifest, callTag, lpOwners, controllerEvents, collected, findings) {
+  const accounts = new Set([...lpOwners, ...controllerEvents.rewards.map((item) => item.account)]);
+  let uncollected = 0n;
+  for (const account of accounts) uncollected += await readUint(rpc, manifest.contracts.controller.address, "rewardBalance(address)", [{ type: "address", value: account }], callTag);
+  const given = total(controllerEvents.rewards);
+  if (given !== collected + uncollected) {
+    addFinding(findings, "error", "ANALYTICS_REWARD_EVENTS_MISMATCH", "rewards.rewardEvents", `${collected + uncollected} (${collected} collected, ${uncollected} uncollected)`, given);
+    throw new Error("Reward events do not match the collected and uncollected rewards");
+  }
+}
+
 async function readRewardSupply(rpc, controller, callTag) {
   try {
     return { value: decodeWord(await rpc.call(controller, "rewardSupply()", [], callTag, isMissingTrieNode)), source: `eth_call:${callTag}` };
@@ -1255,7 +1306,10 @@ async function readControllerFlows(rpc, manifest, toBlockHex, { voteToken, accou
   for (const claim of controllerEvents.claims) take(outgoing, claim, "to");
   for (const event of controllerEvents.withdrawnVoteTokens) take(outgoing, { ...event, token: voteToken }, "to");
   for (const item of outgoing) {
-    if (!sameAddress(item.token, voteToken)) throw new Error(`Controller transfer ${item.id} has no known reason`);
+    if (!sameAddress(item.token, voteToken)) {
+      addFinding(findings, "error", "ANALYTICS_CONTROLLER_TRANSFERS_MISMATCH", `controller.transfers.${item.id}`, "a TokenClaimed event", "none");
+      throw new Error(`Controller transfer ${item.id} has no known reason`);
+    }
     collections.push({ ...item, mode: "withdraw" });
   }
 
@@ -1372,7 +1426,7 @@ async function settleTransactions(rpc, transactions, retrievalBlock, budget) {
   return settled;
 }
 
-async function readAnalytics(rpc, manifest, block, callTag, poolReports, controllerState, controllerEvents, loanEvents, lpPositions, findings, budget = createAnalyticsBudget()) {
+async function readAnalytics(rpc, manifest, block, callTag, poolReports, controllerState, controllerEvents, loanEvents, lpPositions, lpOwners, findings, budget = createAnalyticsBudget()) {
   const retrievedAt = new Date().toISOString();
   const source = analyticsSource(manifest, block, retrievedAt);
   const controller = manifest.contracts.controller.address;
@@ -1384,6 +1438,7 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
   const { records: borrowRecords, feeTransfers } = await readBorrowRecords(rpc, manifest, loanEvents.borrows, findings, budget);
 
   const { voteToken } = controllerState.constructor;
+  await checkControllerEvents(rpc, manifest, callTag, controllerEvents, findings);
   const rewardEventTotal = total(controllerEvents.rewards);
   const rewardSupplyRead = await readRewardSupply(rpc, controller, callTag);
   const snapshotRevenue = controllerEvents.snapshots.map((item) => ({ token: item.token, amount: item.collectedRevenue }));
@@ -1415,10 +1470,7 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
   const rewardSupply = rewardSupplyRead.value ?? 0n;
   const { supplied } = flows;
   const collected = total(flows.collections);
-  if (collected > rewardEventTotal) {
-    addFinding(findings, "error", "ANALYTICS_REWARD_COLLECTIONS_MISMATCH", "rewards.collections", `<= ${rewardEventTotal}`, collected);
-    throw new Error("More rewards were collected than the Reward events gave out");
-  }
+  await checkRewards(rpc, manifest, callTag, lpOwners, controllerEvents, collected, findings);
   const deposits = (...methods) => flows.deposits.filter((item) => methods.includes(item.method));
   const supplyUnresolved = supplied > 0n && deposits("depositRewardSupply").length === 0;
   const rewards = {
@@ -1554,7 +1606,7 @@ async function readInventory(rpc, explorer, manifest, block, budget) {
     addresses.push({ address: address.toLowerCase(), pages, transactions: settled.length, successful: successful.length, excludedFailed: settled.length - successful.length });
     otherByPool[address.toLowerCase()] = successful.filter((item) => !["borrow", "repay"].includes(parseAnalyticsTransaction(ANALYTICS_POOL_INTERFACE, item)?.name)).length;
   }
-  return { otherByPool, inventory: { addresses, totalTransactions: addresses.reduce((sum, item) => sum + item.transactions, 0) } };
+  return { otherByPool, inventory: { status: "AVAILABLE", addresses, totalTransactions: addresses.reduce((sum, item) => sum + item.transactions, 0) } };
 }
 
 function display(report) {
@@ -1720,14 +1772,14 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   for (const pool of manifest.pools) pools.push(await readPool(rpc, pool, manifest, callTag, blockTimestamp, maxLoans, findings));
   const scan = await scanContractEvents(rpc, manifest, blockNumberHex);
   const events = decodeNewSubPoolEvents(scan, manifest, findings);
-  const lpPositions = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, scan, findings);
+  const { lpPositions, lpOwners } = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, scan, findings);
   const controllerAnalyticsEvents = decodeControllerEvents(scan, manifest);
   const analyticsBudget = createAnalyticsBudget(undefined, undefined, () => rpc.waitedMs);
   let analytics;
   // A head run that did not read all of its data must not exit like a complete one.
   const severity = args.block === undefined ? "error" : "warning";
   try {
-    analytics = await readAnalytics(rpc, manifest, block, callTag, pools, controllerState, controllerAnalyticsEvents, decodeLoanEvents(scan, manifest), lpPositions, findings, analyticsBudget);
+    analytics = await readAnalytics(rpc, manifest, block, callTag, pools, controllerState, controllerAnalyticsEvents, decodeLoanEvents(scan, manifest), lpPositions, lpOwners, findings, analyticsBudget);
   } catch (error) {
     analytics = unavailableAnalytics(manifest, block, new Date().toISOString(), error.message);
     addFinding(findings, severity, "ANALYTICS_UNAVAILABLE", "analytics", "complete RPC event reconciliation", error.message);

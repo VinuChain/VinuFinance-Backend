@@ -79,7 +79,8 @@ None of these contracts has immutables. As a control, changing one `<=` to `<` i
 `BasePool.sol` changes 10,648 of the 13,339 bytes.
 
 To repeat the comparison, run this from the repository root. It needs the full Git
-history, and it only reads from the chain:
+history, and it only reads from the chain. It exits with an error if a contract does
+not match:
 
 ```bash
 manifest="$PWD/deployments/vinuchain-legacy.json"
@@ -99,6 +100,8 @@ const input = {
   settings: { evmVersion: "paris", optimizer: { enabled: true, runs: 200 }, outputSelection: { "*": { "*": ["evm.deployedBytecode"] } } },
 };
 const output = JSON.parse(solc.compile(JSON.stringify(input), { import: (path) => ({ contents: read(path) }) }));
+const errors = (output.errors ?? []).filter((item) => item.severity === "error");
+if (errors.length) throw new Error(errors.map((item) => item.formattedMessage).join("\n"));
 // The last two bytes hold the length of the metadata before them.
 const code = (hex) => hex.slice(0, -2 * (parseInt(hex.slice(-4), 16) + 2));
 (async () => {
@@ -106,7 +109,9 @@ const code = (hex) => hex.slice(0, -2 * (parseInt(hex.slice(-4), 16) + 2));
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [address, "latest"] });
     const { result } = await (await fetch(network.rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body })).json();
     const built = code(output.contracts[`contracts/${name}.sol`][name].evm.deployedBytecode.object);
-    console.log(id ?? name, address, built.length / 2, built === code(result.slice(2)) ? "Match" : "MISMATCH");
+    const matches = built === code(result.slice(2));
+    if (!matches) process.exitCode = 1;
+    console.log(id ?? name, address, built.length / 2, matches ? "Match" : "MISMATCH");
   }
 })();
 EOF

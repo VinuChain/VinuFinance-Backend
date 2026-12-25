@@ -23,7 +23,9 @@ import {
   hex,
   lpPool,
   manifest,
+  ok,
   reconcile,
+  rpcError,
   transferLog,
   virtualTime,
   wvc,
@@ -39,7 +41,7 @@ const EVENTS = new ethers.utils.Interface([
 ]);
 const TX = `0x${"e1".repeat(32)}`;
 const OTHER_CONTRACT = `0x${"c3".repeat(20)}`;
-const ctrl = (name, values, hash = TX) => eventLog(controller.address, EVENTS, name, values, hash);
+const ctrl = (name, values, hash = TX, block = undefined) => eventLog(controller.address, EVENTS, name, values, hash, block);
 const received = (amount, { from = OWNER, token = wvc, hash = TX } = {}) => transferLog(token, from, controller.address, amount, hash);
 const paid = (amount, { to = OWNER, token = wvc, hash = TX } = {}) => transferLog(token, controller.address, to, amount, hash);
 const without = (hash) => editedExplorer((items) => items.filter((item) => item.hash !== hash));
@@ -104,7 +106,8 @@ test("a collectReward that the Explorer does not list is reported, in both modes
   const reward = ctrl("Reward", { account: OWNER, amount: 4 });
   const COLLECT_TX = `0x${"e2".repeat(32)}`;
   // 9 supplied, 4 given out as a reward, 5 left.
-  const at = (collect, balance) => passes(t, { chain: (chain) => ({ logs: add(received(9n), reward, ...collect)(chain), balance: { [wvc]: DEPOSIT + balance }, rewardSupply: 5n }) });
+  const uncollected = { [OWNER]: 4n };
+  const at = (collect, balance) => passes(t, { chain: (chain) => ({ logs: add(received(9n), reward, ...collect)(chain), balance: { [wvc]: DEPOSIT + balance }, rewardSupply: 5n, rewardBalance: collect.length ? {} : uncollected }) });
   const records = (run) => run.report.analytics.rewards.collections;
   assert.deepEqual(records(await at([], 9n)), { transactions: 0, total: "0", records: [] });
   assert.deepEqual(records(await at([paid(4n, { hash: COLLECT_TX })], 5n)), { transactions: 1, total: "4", records: [{ transactionHash: COLLECT_TX, mode: "withdraw", amount: "4" }] });
@@ -131,7 +134,7 @@ test("a collectReward that the Explorer does not list is reported, in both modes
   }
 
   const tooMuch = (chain) => ({ logs: add(received(9n), reward, paid(5n, { hash: COLLECT_TX }))(chain), balance: { [wvc]: DEPOSIT + 4n }, rewardSupply: 5n });
-  assert.match(await fails(t, { chain: tooMuch }, "ANALYTICS_REWARD_COLLECTIONS_MISMATCH"), /More rewards were collected/);
+  assert.match(await fails(t, { chain: tooMuch }, "ANALYTICS_REWARD_EVENTS_MISMATCH"), /^Reward events do not match/);
 });
 
 test("the minimum liquidity that a pool without shares sends is known revenue, through any contract", async (t) => {
@@ -191,7 +194,113 @@ test("claims and vote tokens are taken from events, and nothing else may leave",
   assert.equal(run.report.analytics.rewards.collections.transactions, 0);
 
   const drained = { chain: (chain) => ({ logs: add(paid(1n, { token: feeToken.address }))(chain), balance: { [feeToken.address]: FEE - 1n } }) };
-  assert.match(await fails(t, drained), /^Controller transfer 0x(e1)+:\d+ has no known reason$/);
+  assert.match(await fails(t, drained, "ANALYTICS_CONTROLLER_TRANSFERS_MISMATCH"), /^Controller transfer 0x(e1)+:\d+ has no known reason$/);
+});
+
+test("a missing Controller event is an error, not a plain transfer", async (t) => {
+  virtualTime(t);
+  // One group of events per range of the scan.
+  const at = (block, ...logs) => logs.map((log) => ({ ...log, blockNumber: hex(block) }));
+  const events = {
+    snapshot: [ctrl("TokenSnapshotPerformed", { tokenId: wvc, collectedRevenue: 5 }), "ANALYTICS_SNAPSHOT_EVENTS_MISMATCH"],
+    vote: [ctrl("DepositedVoteToken", { account: OWNER, amount: 30 }), "ANALYTICS_VOTE_EVENTS_MISMATCH"],
+    withdrawal: [ctrl("WithdrawnVoteToken", { account: OWNER, amount: 10 }), "ANALYTICS_VOTE_EVENTS_MISMATCH"],
+    claim: [ctrl("TokenClaimed", { tokenId: wvc, account: OWNER, amount: 3 }), "ANALYTICS_REWARD_EVENTS_MISMATCH"],
+    uncollected: [ctrl("Reward", { account: OWNER, amount: 4 }), "ANALYTICS_REWARD_EVENTS_MISMATCH"],
+    collected: [ctrl("Reward", { account: OTHER_CONTRACT, amount: 2 }), "ANALYTICS_REWARD_EVENTS_MISMATCH"],
+    collection: [ctrl("DepositedVoteToken", { account: OTHER_CONTRACT, amount: 2 }), "ANALYTICS_VOTE_EVENTS_MISMATCH"],
+  };
+  const log = (name) => events[name][0];
+  const chain = ({ logs, revenue }) => ({
+    logs: [
+      ...logs,
+      ...at(250_000, log("vote"), received(30n)),
+      ...at(350_000, log("snapshot"), log("withdrawal"), paid(10n)),
+      ...at(450_000, received(9n), log("uncollected"), log("collected")),
+      ...at(550_000, log("collection"), log("claim"), paid(3n)),
+    ],
+    revenue: { ...revenue, [wvc]: 0n },
+    // Revenue 5 - 3, votes 30 - 10 + 2, and 9 for rewards, of which 2 became votes.
+    balance: { [wvc]: 31n },
+    rewardSupply: 3n,
+    rewardBalance: { [OWNER]: 4n },
+  });
+  const { requests, holdsLogs } = await passes(t, { chain });
+  for (const [name, [event, code]] of Object.entries(events)) {
+    const isEvent = (item) => item.address === event.address && item.data === event.data && item.topics.join() === event.topics.join();
+    for (const args of [[], ["--block", String(HEAD)]]) {
+      const run = await reconcile(t, { args, chain: (defaults) => ({ ...chain(defaults), missing: isEvent }) });
+      assert.deepEqual([run.code, errorCodes(run)[0]], [1, code], name);
+      assert.equal(run.report.summary.analyticsAvailability, "UNAVAILABLE");
+    }
+  }
+
+  // A node that is behind answers with an empty list and no error.
+  let emptied = 0;
+  for (const [index, request] of requests.entries()) {
+    if (request.method !== "eth_getLogs") continue;
+    if (!holdsLogs(request)) continue;
+    emptied += 1;
+    const run = await reconcile(t, { chain, intercept: (position) => (position === index ? ok([]) : undefined) });
+    assert.equal(run.code, 1, `eth_getLogs ${JSON.stringify(request.params)}`);
+  }
+  // Events are in ranges 1 to 5, transfers to the Controller in 2, 4 and 5, and
+  // transfers from it in 3 and 5. The borrow and the deposit are in range 5.
+  assert.equal(emptied, 5 + 3 + 2);
+});
+
+test("transfers and vote deposits of zero change nothing", async (t) => {
+  virtualTime(t);
+  const zeros = [received(0n), received(0n, { from: wvcPool.address }), paid(0n), paid(0n, { token: feeToken.address }), ctrl("DepositedVoteToken", { account: OWNER, amount: 0 })];
+  const analytics = async (chain) => {
+    const { report } = await passes(t, { chain });
+    return report.analytics;
+  };
+  assert.deepEqual(await analytics((chain) => ({ logs: add(...zeros)(chain) })), await analytics(() => ({})));
+});
+
+const tooMany = () => rpcError(-32000, "query returned too many results (10001), the limit is 10000");
+const rangeOf = ({ params: [{ fromBlock, toBlock }] }) => [Number(fromBlock), Number(toBlock)];
+
+test("a range with too many logs for one answer is halved, and each block is read once", async (t) => {
+  virtualTime(t);
+  const { report } = await passes(t);
+  const answered = new Map();
+  const run = await passes(t, { intercept: (_index, request) => {
+    if (request.method !== "eth_getLogs") return undefined;
+    const [from, to] = rangeOf(request);
+    if (to - from >= 30_000) return tooMany();
+    const filter = JSON.stringify(request.params[0].topics);
+    answered.set(filter, [...(answered.get(filter) ?? []), [from, to]]);
+    return undefined;
+  } });
+  assert.deepEqual(run.report, report);
+  // The events, and the transfers to and from the Controller.
+  assert.equal(answered.size, 3);
+  for (const ranges of answered.values()) {
+    let next = manifest.network.eventScanStartBlock;
+    for (const [from, to] of ranges) {
+      assert.equal(from, next);
+      next = to + 1;
+    }
+    assert.equal(next, HEAD + 1);
+  }
+});
+
+test("a scan that cannot be split far enough ends the run", async (t) => {
+  virtualTime(t);
+  const BLOCK = 250_000;
+  for (const args of [[], ["--block", String(HEAD)]]) {
+    // The scan of the events, then a scan of transfers.
+    for (const topics of [1, 3]) {
+      const at = (refused) => reconcile(t, { args, intercept: (_index, request) => (request.method === "eth_getLogs" && request.params[0].topics.length === topics && refused(...rangeOf(request)) ? tooMany() : undefined) });
+      const single = await at((from, to) => from <= BLOCK && to >= BLOCK);
+      assert.match(single.error.message, /^Block 250000 alone has too many logs for one answer: RPC -32000: query returned too many results/);
+      const cap = await at((from, to) => to - from > 100);
+      assert.equal(cap.error.message, "Event scan cap exceeded at 1001 requests");
+      assert.deepEqual([single.output, cap.output], [[], []]);
+    }
+  }
 });
 
 test("the transfers of the Controller are read only when its events do not explain everything", async (t) => {

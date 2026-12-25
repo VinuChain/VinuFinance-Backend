@@ -5,6 +5,7 @@ import { test } from "node:test";
 import timers from "node:timers/promises";
 import ethers from "ethers";
 import {
+  ANALYTICS_CONTROLLER_INTERFACE,
   ANALYTICS_POOL_INTERFACE,
   LP_INTERFACE,
   NEW_SUB_POOL_INTERFACE,
@@ -131,6 +132,10 @@ const DEFAULT_CHAIN = {
   // The Controller's balances, where they differ from the revenue.
   balance: {},
   rewardSupply: 0n,
+  // Rewards that were given out and not collected, per account.
+  rewardBalance: {},
+  // The logs that eth_getLogs leaves out, although they are part of the state.
+  missing: () => false,
   loans: 1,
   repaid: false,
 };
@@ -140,6 +145,18 @@ function matchingLogs(logs, { address, topics, fromBlock, toBlock }) {
   return logs.filter((item) => list(address).includes(item.address.toLowerCase())
     && topics.every((wanted, index) => wanted === null || list(wanted).includes(item.topics[index]?.toLowerCase()))
     && BigInt(item.blockNumber) >= BigInt(fromBlock) && BigInt(item.blockNumber) <= BigInt(toBlock));
+}
+
+// What the Controller counts for its own events.
+function countedEvents(chain) {
+  const counted = { votes: 0n, snapshots: {} };
+  for (const item of chain.logs.filter(({ address }) => same(address, controller.address))) {
+    const { name, args } = ANALYTICS_CONTROLLER_INTERFACE.parseLog(item);
+    if (name === "DepositedVoteToken") counted.votes += args.amount.toBigInt();
+    if (name === "WithdrawnVoteToken") counted.votes -= args.amount.toBigInt();
+    if (name === "TokenSnapshotPerformed") counted.snapshots[args.tokenId] = (counted.snapshots[args.tokenId] ?? 0) + 1;
+  }
+  return counted;
 }
 
 function call(chain, { to, data }) {
@@ -158,6 +175,9 @@ function call(chain, { to, data }) {
     if (is("poolWhitelisted(address)")) return words(1);
     if (is("currentRevenue(address)")) return words(Object.entries(chain.revenue).find(([address]) => same(address, argument))?.[1] ?? 0n);
     if (is("rewardSupply()")) return words(chain.rewardSupply);
+    if (is("rewardBalance(address)")) return words(chain.rewardBalance[argument] ?? 0n);
+    if (is("voteTokenTotalSupply()")) return words(countedEvents(chain).votes);
+    if (is("numTokenSnapshots(address)")) return words(countedEvents(chain).snapshots[ethers.utils.getAddress(argument)] ?? 0);
     return words(0);
   }
   const pool = manifest.pools.find((item) => same(item.address, to));
@@ -186,7 +206,7 @@ function rpcResult(chain, method, params) {
     case "eth_blockNumber": return hex(HEAD);
     case "eth_getBlockByNumber": return { number: params[0], hash: HASH, timestamp: hex(now) };
     case "eth_getCode": return params[0] === OWNER ? "0x" : CODE;
-    case "eth_getLogs": return matchingLogs(chain.logs, params[0]);
+    case "eth_getLogs": return matchingLogs(chain.logs, params[0]).filter((item) => !chain.missing(item));
     case "eth_call": return call(chain, params[0]);
     case "eth_getTransactionReceipt":
       if (params[0] === PENDING_TX) return null;
@@ -246,7 +266,7 @@ export async function reconcile(t, { chain: change = () => ({}), intercept = () 
   };
   try {
     const code = await main(["--json", "--rpc-url", RPC_URL, ...args], { manifest, fetchImpl });
-    return { code, requests, stderr, output, report: JSON.parse(output.join("")) };
+    return { code, requests, holdsLogs: ({ params }) => matchingLogs(chain.logs, params[0]).length > 0, stderr, output, report: JSON.parse(output.join("")) };
   } catch (error) {
     return { error, requests, stderr, output };
   } finally {

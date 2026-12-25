@@ -9,7 +9,7 @@ node scripts/reconcile-legacy.mjs --json
 ```
 
 The script uses only `eth_chainId`, `eth_blockNumber`, `eth_getBlockByNumber`,
-`eth_getCode`, `eth_getLogs` in ranges of 100,000 blocks, read-only `eth_call`, and
+`eth_getCode`, `eth_getLogs` in ranges of at most 100,000 blocks, read-only `eth_call`, and
 `eth_getTransactionReceipt`. It refuses any other method, and it uses no traces.
 From the public VinuExplorer v2 API it reads one block and the transaction lists of
 the Controller and the ten legacy pools. It has no signer, private-key,
@@ -25,7 +25,10 @@ contract:
 | --- | --- | --- |
 | Borrows, repays | `Borrow` and `Repay` events | Every loan in the pools' state |
 | Borrow input and fee | Transfer logs in the borrow's receipt | `input - collateral` of the event |
-| Claims, votes, `Reward` totals | Controller events | The Controller's balances |
+| Votes | Controller events | `voteTokenTotalSupply()` |
+| Snapshots | Controller events | `numTokenSnapshots(token)` |
+| `Reward` total | Controller events | Collected rewards plus `rewardBalance(account)` of every LP |
+| Claims | Controller events | The Controller's balances |
 | Revenue without a borrow | Transfer logs to the Controller | Snapshots plus `currentRevenue` |
 | Reward supply paid in | Transfer logs to the Controller | `rewardSupply()` plus `Reward` events |
 | Collected rewards | Transfer logs from the Controller, `DepositedVoteToken` | `Reward` events |
@@ -35,6 +38,19 @@ fees, claims and votes explain each balance, and there are no rewards, nothing e
 can have happened, and the run stops there. Otherwise it also scans the Transfer
 logs to and from the Controller, which adds two scans. Those logs must add up to the
 Controller's balances.
+
+An RPC node can leave out logs without an error, for example when it is behind. A
+missing Controller event would then look like a plain transfer, so the events must match
+the Controller's state at the block of the report. Two kinds of missing events change
+no total and cannot be noticed this way: a `Reward` of zero, and events that cancel each
+other out, such as a vote deposit and its withdrawal that are both missing. Only the
+lists and counts of events would then be too short, not the amounts. The same goes for
+the liquidity events of a former LP.
+
+The node refuses a range with too many logs for one answer (more than 10,000). The
+script then halves the range and reads both halves, up to 1,000 requests per scan. If a
+single block has too many logs, or the 1,000 requests are not enough, the run ends with
+that reason and no report.
 
 `depositRevenue` and `depositRewardSupply` emit no event of their own. The Controller's
 accounts give the exact total of each, and what is left are plain transfers, which it
@@ -57,11 +73,17 @@ These findings are errors, and the analytics are then `UNAVAILABLE`:
   do not match the loans.
 - `ANALYTICS_BORROW_INPUT_MISMATCH`, `ANALYTICS_BORROW_FEE_TRANSFER_MISMATCH`: the
   transfers of a borrow do not match its event.
+- `ANALYTICS_VOTE_EVENTS_MISMATCH`, `ANALYTICS_SNAPSHOT_EVENTS_MISMATCH`: the vote or
+  snapshot events do not match the Controller's state, so an event is missing.
 - `ANALYTICS_CONTROLLER_TRANSFERS_MISMATCH`: the Transfer logs do not add up to a
-  balance.
+  balance, or tokens left the Controller without a `TokenClaimed` event.
 - `ANALYTICS_REVENUE_MISMATCH`: revenue or reward supply was counted without a matching
   transfer.
-- `ANALYTICS_REWARD_COLLECTIONS_MISMATCH`: more rewards were collected than given out.
+- `ANALYTICS_REWARD_EVENTS_MISMATCH`: the `Reward` events do not add up to the rewards
+  that were collected and those that still can be. An event is missing.
+
+`fees.*.unattributedRevenue` is always `"0"`: revenue without a known source is an error
+instead. The field stays for readers of older reports.
 
 **What the Explorer is still needed for.** Only `analytics.inventory` and the `other`
 counts per pool: how many transactions were sent to each address, how many failed, and
@@ -76,8 +98,8 @@ a run also has a 2,000-request and 120-second network budget. Missing metrics ar
 omitted and never converted to zero. On a head run, missing analytics or a missing
 inventory is an error finding, and the command exits 1. With `--block` both are
 warnings, and there is never an inventory, because the Explorer's lists always end at
-the head. A failed RPC read, or an invalid log in the event scan, makes a `--block`
-run exit 1 too.
+the head. A failed RPC read, or an invalid log in any scan, ends every run with exit 1
+and no report, with `--block` too.
 Missing or invalid Explorer configuration is represented as `UNAVAILABLE`
 without echoing the rejected URL.
 This slice intentionally has a `ponytail:` ceiling at the
@@ -93,8 +115,8 @@ These waits do not count towards the 120-second analytics budget.
 
 If the attempts or the time run out, or an RPC read fails in another way (other
 HTTP errors, timeouts, malformed answers, other JSON-RPC errors), the command
-prints the reason, writes no report and exits 1. Only two JSON-RPC errors are
-answers: an EVM failure in the full-exit simulation is reported as a reverted
+prints the reason, writes no report and exits 1. Only three JSON-RPC errors are
+answers: `query returned too many results` halves the range, an EVM failure in the full-exit simulation is reported as a reverted
 exit, and `missing trie node` for `rewardSupply()` leads to a derived zero. That zero
 needs a proof: the Controller must have received nothing that could belong to the
 reward supply. Otherwise the analytics are unavailable.

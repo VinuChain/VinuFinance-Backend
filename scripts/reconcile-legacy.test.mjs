@@ -144,6 +144,7 @@ const scanOf = (answer, requests = []) => scanContractEvents({
     requests.push(params[0]);
     return answer(params[0]);
   },
+  fail: (message) => new Error(message),
 }, manifest, "0x80000");
 const eventRequests = [];
 const eventFindings = [];
