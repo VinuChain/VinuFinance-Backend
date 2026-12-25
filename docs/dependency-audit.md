@@ -6,7 +6,7 @@ advisory, including a summary whose advisory records are incomplete, and any
 audit that covered no dependencies. Lower severities are listed in the emitted
 report.
 
-As of 2026-12-25 the full-graph run reports 9 low, 13 moderate, 0 high and 0
+As of 2026-12-25 the full-graph run reports 9 low, 10 moderate, 0 high and 0
 critical findings. The production graph reports only the `elliptic` findings.
 To refresh this section:
 
@@ -21,16 +21,18 @@ To refresh this section:
 | `elliptic` | 9 low (GHSA-848j-6mx2-7j84) | 6.6.1: `@ethersproject/signing-key` (production, through `ethers`), `secp256k1` (dev only) | none |
 | `minimatch` | 8 moderate (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) | 9.0.9: `mocha`, `glob` 10.5.0 | 11.0.8 |
 | `glob` | 2 moderate (GHSA-3g3m-2fjr-6pw4) | 10.5.0: `mocha` (directly and through `hardhat`), `hardhat-gas-reporter` | 13.0.7 |
-| `semver` | 3 moderate (GHSA-rfgr-cjwv-66j6) | 5.7.2: `hardhat>solc`; 6.3.1: `hardhat`, `@nomicfoundation/hardhat-verify`; 7.5.2: `solidity-coverage` | 5.7.3, 6.3.2, 7.8.6 |
 
 `elliptic`'s advisory concerns a risky primitive implementation in signing. The
 repository's runtime only reads chain state over HTTP RPC and signs through the
 operator's own wallet, never with attacker-supplied inputs.
 
-`minimatch`, `glob` and `semver` are absent from the production graph. The
-development tools give them only trusted globs and version ranges, never
-user input. They are reported, not suppressed. Moving them to patched releases
-is tracked in
+`minimatch` and `glob` are absent from the production graph. `mocha` uses them
+only in its command line (`test_legacy`), and `hardhat-gas-reporter` uses `glob`
+only in its report-merge tasks. Both get only trusted globs, never user input.
+`hardhat test` finds test files with its own code. The findings are reported, not
+suppressed. The patched versions are outside the ranges that `mocha` 11 and
+`hardhat-gas-reporter` declare, and CI does not run the code that uses them, so
+it could not prove a forced upgrade. They wait for upstream releases, tracked in
 [#25](https://github.com/VinuChain/VinuFinance-Backend/issues/25).
 
 `yarn audit` sees only the GitHub/npm advisory database. axios (dev-only, through
