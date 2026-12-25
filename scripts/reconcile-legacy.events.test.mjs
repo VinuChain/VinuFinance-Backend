@@ -218,14 +218,15 @@ test("a missing Controller event is an error, not a plain transfer", async (t) =
       ...logs,
       ...at(250_000, log("vote"), received(30n)),
       ...at(350_000, log("snapshot"), log("withdrawal"), paid(10n)),
-      ...at(450_000, received(9n), log("uncollected"), log("collected")),
+      ...at(450_000, received(9n), log("uncollected"), log("collected"), ctrl("Reward", { account: BORROWER, amount: 1 })),
       ...at(550_000, log("collection"), log("claim"), paid(3n)),
     ],
     revenue: { ...revenue, [wvc]: 0n },
     // Revenue 5 - 3, votes 30 - 10 + 2, and 9 for rewards, of which 2 became votes.
     balance: { [wvc]: 31n },
-    rewardSupply: 3n,
-    rewardBalance: { [OWNER]: 4n },
+    rewardSupply: 2n,
+    // The second account never was an LP. Only its event tells that it exists.
+    rewardBalance: { [OWNER]: 4n, [BORROWER]: 1n },
   });
   const { requests, holdsLogs } = await passes(t, { chain });
   for (const [name, [event, code]] of Object.entries(events)) {

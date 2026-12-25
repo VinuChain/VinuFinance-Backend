@@ -27,7 +27,7 @@ contract:
 | Borrow input and fee | Transfer logs in the borrow's receipt | `input - collateral` of the event |
 | Votes | Controller events | `voteTokenTotalSupply()` |
 | Snapshots | Controller events | `numTokenSnapshots(token)` |
-| `Reward` total | Controller events | Collected rewards plus `rewardBalance(account)` of every LP |
+| `Reward` total | Controller events | Collected rewards plus `rewardBalance(account)` of every LP and every account with a `Reward` |
 | Claims | Controller events | The Controller's balances |
 | Revenue without a borrow | Transfer logs to the Controller | Snapshots plus `currentRevenue` |
 | Reward supply paid in | Transfer logs to the Controller | `rewardSupply()` plus `Reward` events |
@@ -45,7 +45,11 @@ the Controller's state at the block of the report. Two kinds of missing events c
 no total and cannot be noticed this way: a `Reward` of zero, and events that cancel each
 other out, such as a vote deposit and its withdrawal that are both missing. Only the
 lists and counts of events would then be too short, not the amounts. The same goes for
-the liquidity events of a former LP.
+liquidity events that no current position depends on.
+
+A missing `Reward` for an account that never was an LP of these ten pools cannot be
+noticed either. Only another whitelisted pool could give one: these ten have a
+`rewardCoefficient` of zero, so their rewards are zero, and the run checks that value.
 
 The node refuses a range with too many logs for one answer (more than 10,000). The
 script then halves the range and reads both halves, up to 1,000 requests per scan. If a
