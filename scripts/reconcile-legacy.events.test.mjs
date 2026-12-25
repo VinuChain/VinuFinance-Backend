@@ -41,7 +41,7 @@ const EVENTS = new ethers.utils.Interface([
 ]);
 const TX = `0x${"e1".repeat(32)}`;
 const OTHER_CONTRACT = `0x${"c3".repeat(20)}`;
-const ctrl = (name, values, hash = TX, block = undefined) => eventLog(controller.address, EVENTS, name, values, hash, block);
+const ctrl = (name, values, hash = TX) => eventLog(controller.address, EVENTS, name, values, hash);
 const received = (amount, { from = OWNER, token = wvc, hash = TX } = {}) => transferLog(token, from, controller.address, amount, hash);
 const paid = (amount, { to = OWNER, token = wvc, hash = TX } = {}) => transferLog(token, controller.address, to, amount, hash);
 const without = (hash) => editedExplorer((items) => items.filter((item) => item.hash !== hash));

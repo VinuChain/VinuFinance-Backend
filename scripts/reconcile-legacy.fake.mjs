@@ -82,7 +82,7 @@ export const LATER_TX = `0x${"d3".repeat(32)}`;
 export const PENDING_TX = `0x${"d4".repeat(32)}`;
 export const FAILED_TX = `0x${"d5".repeat(32)}`;
 export const DEPOSIT = 5n;
-const SHARES = 1_000n;
+export const SHARES = 1_000n;
 export const COLLATERAL = 700n;
 export const FEE = 7n;
 export const hex = (value) => `0x${BigInt(value).toString(16)}`;
@@ -104,7 +104,7 @@ export const wvc = manifest.tokens.wvc.address;
 export const lpPool = manifest.pools[0];
 export const feeToken = manifest.tokens[lpPool.collateralToken];
 const now = manifest.network.observedBlockTimestamp;
-const poolLiquidity = (pool) => (pool === lpPool ? BigInt(pool.config.minLiquidity) + SHARES : 0n);
+export const poolLiquidity = (pool) => (pool === lpPool ? BigInt(pool.config.minLiquidity) + SHARES : 0n);
 
 const log = (address, block, transactionHash, encoded) => ({ address, blockNumber: hex(block), transactionHash, blockHash: HASH, ...encoded });
 export function eventLog(address, iface, name, values, transactionHash, block = HEAD - 1) {
@@ -144,6 +144,8 @@ const DEFAULT_CHAIN = {
   expiry: now + 1_000,
   // Collateral of defaulted loans that LPs have already taken out of lpPool.
   claimedCollateral: 0n,
+  // Loan tokens in lpPool besides its liquidity.
+  extraLoanTokens: 0n,
 };
 
 function matchingLogs(logs, { address, topics, fromBlock, toBlock }) {
@@ -173,7 +175,7 @@ function call(chain, { to, data }) {
     if (is("decimals()")) return words(token.decimals);
     const pool = manifest.pools.find((item) => same(item.address, argument));
     if (!pool) return words(chain.balance[token.address] ?? chain.revenue[token.address] ?? 0n);
-    if (manifest.tokens[pool.loanToken] === token) return words(poolLiquidity(pool));
+    if (manifest.tokens[pool.loanToken] === token) return words(poolLiquidity(pool) + (pool === lpPool ? chain.extraLoanTokens : 0n));
     return words(pool === lpPool && !chain.repaid ? COLLATERAL * BigInt(chain.loans) - chain.claimedCollateral : 0);
   }
   if (same(to, controller.address)) {
@@ -254,7 +256,8 @@ export const editedExplorer = (edit) => async (url) => {
 };
 
 // chain(defaults) returns the fields of the chain to replace. intercept(index,
-// request) may replace the answer to one RPC request.
+// request, init, answer) may replace the answer to one RPC request; answer()
+// returns the result it would get.
 export async function reconcile(t, { chain: change = () => ({}), intercept = () => undefined, explorer = explorerPage, args = [] } = {}) {
   const chain = { ...DEFAULT_CHAIN, ...change(DEFAULT_CHAIN) };
   chain.logs = chain.logs.map((item, index) => ({ logIndex: hex(index), ...item }));
@@ -268,7 +271,8 @@ export async function reconcile(t, { chain: change = () => ({}), intercept = () 
     const request = JSON.parse(init.body);
     requests.push(request);
     if (requests.length > 2_000) throw new Error("The fake RPC saw too many requests");
-    return intercept(requests.length - 1, request, init) ?? ok(rpcResult(chain, request.method, request.params));
+    const answer = () => rpcResult(chain, request.method, request.params);
+    return intercept(requests.length - 1, request, init, answer) ?? ok(answer());
   };
   try {
     const code = await main(["--json", "--rpc-url", RPC_URL, ...args], { manifest, fetchImpl });

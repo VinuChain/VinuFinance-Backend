@@ -16,7 +16,6 @@ import {
   lpEntitlement,
   parseAnalyticsTransaction,
   readExplorerAddressTransactions,
-  resolveReadTag,
   safeExplorerApiUrl,
   safeRpcOrigin,
   scanContractEvents,
@@ -34,8 +33,6 @@ assert.equal(manifest.network.chainId, 207);
 assert.equal(manifest.network.eventScanStartBlock, 100000);
 assert.equal(manifest.network.observedBlock, 14707477);
 assert.equal(manifest.network.observedBlockTimestamp, 1788069122);
-assert.equal(resolveReadTag(undefined, "0xab"), "0xab");
-assert.equal(resolveReadTag("42", "0x2a"), "0x2a");
 assert.deepEqual(manifest.network.forkRulesAtLatest, {
   query: "vc_getRules latest",
   Shanghai: true,
@@ -74,8 +71,6 @@ const unavailableSource = unavailableAnalytics(
 );
 assert.equal(unavailableSource.availability, "UNAVAILABLE");
 assert.equal(unavailableSource.source.apiBaseUrl, null);
-assert.throws(() => createAnalyticsBudget(0), /positive integer/);
-assert.throws(() => createAnalyticsBudget(1, 0), /positive integer/);
 assert.ok(readFileSync(resolve(root, "deployments/vinuchain-legacy.json"), "utf8").includes("Panic(0x11)"));
 assert.equal(lpEntitlement(10_000n, 1_000n, 10n, 3n), 2_700n);
 assert.equal(lpEntitlement(1_000n, 1_000n, 0n, 0n), 0n);
@@ -121,6 +116,7 @@ decodeNewSubPoolEvents(await scanOf((filter) => [...eventLogs.slice(1), { ...eve
 assert.deepEqual(incompleteFindings.map((finding) => finding.code), ["DUPLICATE_NEW_SUBPOOL", "MISSING_NEW_SUBPOOL"]);
 
 const lpOwner = "0x00000000000000000000000000000000000000a1";
+const snapshotToken = manifest.tokens.wvc.address;
 const controllerEventEncoded = ANALYTICS_CONTROLLER_INTERFACE.encodeEventLog(ANALYTICS_CONTROLLER_INTERFACE.getEvent("Reward"), [
   lpOwner,
   1,
@@ -139,10 +135,26 @@ const controllerEventLog = {
 };
 const controllerEvents = decodeControllerEvents(await scanOf(({ fromBlock }) => (fromBlock === "0x186a0" ? [controllerEventLog] : [])), manifest);
 assert.equal(controllerEvents.rewards.length, 1);
+const eventsByName = decodeControllerEvents(await scanOf(({ fromBlock }) => (fromBlock === "0x186a0" ? Object.entries({
+  TokenSnapshotPerformed: [snapshotToken, 11, 12, 13, 14],
+  TokenClaimed: [snapshotToken, lpOwner, 21, 22, 23, 24],
+  Reward: [lpOwner, 31, 32, 33, 34],
+  DepositedVoteToken: [lpOwner, 41, 42, 43, 44],
+  WithdrawnVoteToken: [lpOwner, 51, 52, 53, 54],
+}).map(([name, values], index) => ({ ...controllerEventLog, logIndex: hex(index), ...ANALYTICS_CONTROLLER_INTERFACE.encodeEventLog(ANALYTICS_CONTROLLER_INTERFACE.getEvent(name), values) })) : [])), manifest);
+const eventBase = { block: 100_000, transactionHash: controllerEventLog.transactionHash };
+assert.deepEqual([eventsByName.snapshots, eventsByName.claims, eventsByName.rewards, eventsByName.depositedVoteTokens, eventsByName.withdrawnVoteTokens], [
+  [{ ...eventBase, token: snapshotToken.toLowerCase(), snapshotIndex: "11", collectedRevenue: "13" }],
+  [{ ...eventBase, token: snapshotToken.toLowerCase(), account: lpOwner, amount: "23", totalClaimedRevenue: "24" }],
+  [{ ...eventBase, account: lpOwner, amount: "34" }],
+  [{ ...eventBase, account: lpOwner, amount: "41", newBalance: "42", newTotalSupply: "43" }],
+  [{ ...eventBase, account: lpOwner, amount: "51" }],
+]);
 const firstRange = (...logs) => ({ fromBlock }) => (fromBlock === "0x186a0" ? logs : []);
 // A log that cannot be an answer to the request ends the run.
 for (const [change, reason] of [
   [{ address: "0x0000000000000000000000000000000000000001" }, /Event log 0 is invalid: it has an unexpected emitter/],
+  [{ address: [manifest.contracts.controller.address] }, /unexpected emitter/],
   [{ transactionHash: "0x123" }, /transactionHash is invalid/],
   [{ blockHash: undefined }, /blockHash is invalid/],
   [{ logIndex: "1" }, /logIndex is invalid/],
@@ -181,6 +193,13 @@ assert.equal(lpDecodeFindings.length, 0);
 assert.equal(decodedOwners.records, 2);
 assert.deepEqual([...decodedOwners.owners.get(manifest.pools[0].address.toLowerCase())], [lpOwner]);
 
+const strayFindings = [];
+const otherContract = "0x00000000000000000000000000000000000000c3";
+assert.equal(decodeLpOwners([{ ...addLog, address: otherContract }, { ...addLog, data: "0x" }, addLog], manifest, strayFindings).records, 1);
+const [unexpectedPool, undecodable] = strayFindings;
+assert.deepEqual(unexpectedPool, { severity: "error", code: "UNEXPECTED_LP_EVENT_POOL", scope: `lpEvents.${otherContract}`, expected: "manifest pool", actual: otherContract });
+assert.deepEqual([strayFindings.length, undecodable.severity, undecodable.code, undecodable.scope], [2, "error", "LP_EVENT_DECODE_FAILED", `lpEvents.${manifest.pools[0].id}`]);
+
 const contractOwner = "0x00000000000000000000000000000000000000b2";
 const contractExitRequests = [];
 const contractExitFindings = [];
@@ -204,6 +223,8 @@ const eoaExit = await simulateLpExit({
   },
 }, lpOwner, manifest.pools[0].address, 10n, 100n, 200n, "0xc8", "pool.eoa-owner", []);
 assert.equal(eoaExit.status, "SUCCESS");
+// Until the lock ends, there is nothing to simulate.
+assert.deepEqual(await simulateLpExit({}, lpOwner, manifest.pools[0].address, 10n, 201n, 200n, "0xc8", "pool.locked", []), { status: "TIMELOCKED", error: undefined });
 assert.deepEqual(eoaExitRequests.map((request) => request.method), ["eth_getCode", "eth_call"]);
 
 const txHash = `0x${"22".repeat(32)}`;

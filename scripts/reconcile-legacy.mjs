@@ -127,23 +127,16 @@ function decodeBool(data, index = 0) {
 }
 
 function blockTag(value) {
-  if (value === undefined) return "latest";
   if (!/^\d+$/.test(value)) throw new Error(`Block must be a non-negative decimal integer: ${value}`);
   return `0x${BigInt(value).toString(16)}`;
 }
 
-function resolveReadTag(requestedBlock, resolvedBlock) {
-  const selected = requestedBlock === undefined ? resolvedBlock : blockTag(requestedBlock);
-  if (selected === "latest") throw new Error("Read tag must be a resolved block number");
-  return selected;
-}
-
 function safeRpcOrigin(url) {
-  return (url instanceof URL ? url : new URL(url)).origin;
+  return new URL(url).origin;
 }
 
 function safeExplorerApiUrl(url) {
-  const parsed = url instanceof URL ? new URL(url.toString()) : new URL(url);
+  const parsed = new URL(url);
   const localHttp = parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
   if ((parsed.protocol !== "https:" && !localHttp) || (parsed.protocol === "https:" && parsed.origin !== PRODUCTION_EXPLORER_ORIGIN) || parsed.username || parsed.password) {
     throw new Error("Explorer API URL must use the pinned production origin (HTTP is allowed only for localhost) without credentials");
@@ -169,8 +162,6 @@ function validHex(value) {
 // waitedMs reports the time spent waiting out RPC rate limits. The RPC client
 // limits those waits itself, so they do not count against this budget.
 function createAnalyticsBudget(maxRequests = ANALYTICS_MAX_REQUESTS, timeoutMs = ANALYTICS_TIMEOUT_MS, waitedMs = () => 0) {
-  if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("Analytics request budget must be a positive integer");
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error("Analytics time budget must be a positive integer");
   return { startedAt: Date.now() - waitedMs(), requests: 0, maxRequests, timeoutMs, waitedMs };
 }
 
@@ -581,7 +572,7 @@ async function readToken(rpc, token, tag, findings) {
 
 function validateLog(log, filter, fromBlock, toBlock) {
   if (!isPlainObject(log)) throw new Error("it is not an object");
-  if (!filter.address.some((address) => sameAddress(address, log.address))) throw new Error("it has an unexpected emitter");
+  if (typeof log.address !== "string" || !filter.address.some((address) => sameAddress(address, log.address))) throw new Error("it has an unexpected emitter");
   if (!isQuantity(log.blockNumber)) throw new Error("blockNumber is invalid");
   if (BigInt(log.blockNumber) < fromBlock || BigInt(log.blockNumber) > toBlock) throw new Error("blockNumber is outside the requested range");
   if (!validHash(log.blockHash)) throw new Error("blockHash is invalid");
@@ -820,7 +811,7 @@ function lpEntitlement(totalLiquidity, minLiquidity, totalLpShares, currentShare
 async function simulateLpExit(rpc, owner, poolAddress, currentShares, earliestRemove, blockTimestamp, tag, scope, findings) {
   if (blockTimestamp < earliestRemove) return { status: "TIMELOCKED", error: undefined };
   const ownerCode = await rpc.request("eth_getCode", [owner, tag]);
-  if (String(ownerCode).toLowerCase() !== "0x") {
+  if (ownerCode.toLowerCase() !== "0x") {
     addFinding(findings, "warning", "LP_CONTRACT_OWNER_EXIT_UNAVAILABLE", scope, "EOA owner with empty code", "non-empty bytecode");
     return { status: "UNAVAILABLE", error: "LP owner is a contract; execution reachability is unavailable" };
   }
@@ -1077,7 +1068,6 @@ function total(items, token) {
 }
 
 function analyticsSource(manifest, block, retrievedAt) {
-  const retrievalBlock = Number(BigInt(block.number));
   let apiBaseUrl = null;
   try {
     apiBaseUrl = safeExplorerApiUrl(manifest.network.explorerApiUrl);
@@ -1092,7 +1082,7 @@ function analyticsSource(manifest, block, retrievedAt) {
       "/addresses/{address}/transactions",
     ],
     retrievedAt,
-    retrievalBlock,
+    retrievalBlock: block.number,
     retrievalBlockHash: block.hash,
     fixedAddresses: [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)],
     assumptions: [
@@ -1124,7 +1114,7 @@ function unavailableAnalytics(manifest, block, retrievedAt, reason) {
 async function readReceipt(rpc, hash, budget) {
   consumeAnalyticsBudget(budget);
   const receipt = await rpc.request("eth_getTransactionReceipt", [hash]);
-  if (!isPlainObject(receipt) || !Array.isArray(receipt.logs)) throw new Error(`Receipt unavailable for ${hash}`);
+  if (receipt === null) throw new Error(`Receipt unavailable for ${hash}`);
   if (receipt.status !== undefined && receipt.status !== "0x1") throw new Error(`Transaction ${hash} did not succeed (status ${receipt.status})`);
   return receipt;
 }
@@ -1310,7 +1300,7 @@ function buildLiquidityAnalytics(manifest, poolReports) {
   const groups = new Map();
   for (const pool of poolReports) {
     if (!pool.settlement.scanComplete) throw new Error(`Liquidity committed amount is incomplete for ${pool.id}`);
-    const loanToken = String(pool.config.loanToken).toLowerCase();
+    const loanToken = pool.config.loanToken.toLowerCase();
     const token = Object.values(manifest.tokens).find((item) => sameAddress(item.address, loanToken));
     if (!token) throw new Error(`Liquidity token is not in manifest for ${pool.id}`);
     const key = `${loanToken}:${token.decimals}`;
@@ -1348,16 +1338,16 @@ function buildLiquidityAnalytics(manifest, poolReports) {
 
 // The address pages are complete only if the Explorer has indexed the block of this
 // report. Check that before the pages are read.
-async function assertExplorerIndexed(explorer, block, retrievalBlock, budget) {
+async function assertExplorerIndexed(explorer, block, budget) {
   consumeAnalyticsBudget(budget);
   let indexed;
   try {
-    indexed = await explorer.block(retrievalBlock, budget);
+    indexed = await explorer.block(block.number, budget);
   } catch (error) {
-    throw new Error(`Explorer block ${retrievalBlock} could not be read: ${error.message}`);
+    throw new Error(`Explorer block ${block.number} could not be read: ${error.message}`);
   }
-  if (indexed?.height !== retrievalBlock || String(indexed.hash).toLowerCase() !== block.hash.toLowerCase()) {
-    throw new Error(`Explorer block ${retrievalBlock} does not match RPC block ${block.hash}`);
+  if (indexed?.height !== block.number || String(indexed.hash).toLowerCase() !== block.hash.toLowerCase()) {
+    throw new Error(`Explorer block ${block.number} does not match RPC block ${block.hash}`);
   }
 }
 
@@ -1425,7 +1415,7 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
     && accounts.every((item) => item.grossRevenue === item.borrowFees && item.balance === item.grossRevenue - item.claimed + item.votes);
   const flows = explained
     ? { byToken: new Map(), collections: [], deposits: [], supplied: 0n }
-    : await readControllerFlows(rpc, manifest, block.number, { voteToken, accounts, rewardSupply: rewardSupplyRead.value, rewardEventTotal }, controllerEvents, feeTransfers, findings, budget);
+    : await readControllerFlows(rpc, manifest, callTag, { voteToken, accounts, rewardSupply: rewardSupplyRead.value, rewardEventTotal }, controllerEvents, feeTransfers, findings, budget);
 
   // Without rewardSupply(), both cases above found nothing that could belong to it.
   const rewardSupply = rewardSupplyRead.value ?? 0n;
@@ -1495,7 +1485,7 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
     const pool = manifest.pools.find((item) => item.id === poolPosition.id);
     const token = manifest.tokens[pool.loanToken];
     for (const position of poolPosition.positions) {
-      const owner = position.owner.toLowerCase();
+      const { owner } = position;
       const existing = portfolioByOwner.get(owner) ?? { owner, currentPositions: 0, positions: [], redeemableByToken: new Map() };
       existing.currentPositions += 1;
       existing.positions.push({
@@ -1553,13 +1543,12 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
 // The number of transactions per address, failed ones and other calls included. No
 // log shows these, so they come from the Explorer.
 async function readInventory(rpc, explorer, manifest, block, budget) {
-  const retrievalBlock = Number(BigInt(block.number));
-  await assertExplorerIndexed(explorer, block, retrievalBlock, budget);
+  await assertExplorerIndexed(explorer, block, budget);
   const addresses = [];
   const otherByPool = {};
   for (const address of [manifest.contracts.controller.address, ...manifest.pools.map((pool) => pool.address)]) {
     const { pages, transactions } = await readExplorerAddressTransactions(explorer, address, { budget });
-    const settled = await settleTransactions(rpc, transactions, retrievalBlock, budget);
+    const settled = await settleTransactions(rpc, transactions, block.number, budget);
     // Every address is a contract, so at least its creation must be listed.
     if (!settled.length) throw new Error(`Explorer lists no transactions for ${address}`);
     const successful = settled.filter((item) => item.result.toLowerCase() === "success");
@@ -1612,7 +1601,6 @@ export {
   lpEntitlement,
   parseAnalyticsTransaction,
   readExplorerAddressTransactions,
-  resolveReadTag,
   safeExplorerApiUrl,
   ExplorerClient,
   oneLine,
@@ -1649,19 +1637,18 @@ export async function main(argv = process.argv.slice(2), { manifest: testManifes
 }
 
 async function reconcile(args, manifest, rpc, explorerOptions) {
-  const tag = blockTag(args.block);
+  const requestedBlock = args.block === undefined ? undefined : blockTag(args.block);
   const maxLoans = Number(args.maxLoans ?? 1000);
   if (!Number.isInteger(maxLoans) || maxLoans < 0 || maxLoans > 100_000) throw new Error("--max-loans must be an integer from 0 to 100000");
   const findings = [];
   const chainId = Number(await rpc.request("eth_chainId", []));
   compare(findings, "rpc.chainId", manifest.network.chainId, chainId, "WRONG_CHAIN");
-  const blockNumberHex = tag === "latest" ? await rpc.request("eth_blockNumber", []) : tag;
-  const block = await rpc.request("eth_getBlockByNumber", [blockNumberHex, false]);
-  if (!block) throw new Error(`Block not found: ${blockNumberHex}`);
-  const blockNumber = Number(BigInt(block.number));
-  const blockTimestamp = BigInt(block.timestamp);
   // Resolve the head once so all reads in this report describe one chain state.
-  const callTag = resolveReadTag(args.block, blockNumberHex);
+  const callTag = requestedBlock ?? await rpc.request("eth_blockNumber", []);
+  const rpcBlock = await rpc.request("eth_getBlockByNumber", [callTag, false]);
+  if (!rpcBlock) throw new Error(`Block not found: ${callTag}`);
+  const blockTimestamp = BigInt(rpcBlock.timestamp);
+  const block = { number: Number(BigInt(rpcBlock.number)), hash: rpcBlock.hash, timestamp: Number(blockTimestamp) };
   const runtime = {};
   for (const [key, item] of Object.entries(manifest.contracts)) runtime[key] = await readRuntime(rpc, item, `contracts.${key}`, callTag, findings);
   const tokens = {};
@@ -1696,7 +1683,7 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   }
   const pools = [];
   for (const pool of manifest.pools) pools.push(await readPool(rpc, pool, manifest, callTag, blockTimestamp, maxLoans, findings));
-  const scan = await scanContractEvents(rpc, manifest, blockNumberHex);
+  const scan = await scanContractEvents(rpc, manifest, callTag);
   const events = decodeNewSubPoolEvents(scan, manifest, findings);
   const { lpPositions, lpOwners } = await readLpPositions(rpc, manifest, pools, callTag, blockTimestamp, scan, findings);
   const controllerAnalyticsEvents = decodeControllerEvents(scan, manifest);
@@ -1728,7 +1715,7 @@ async function reconcile(args, manifest, rpc, explorerOptions) {
   const report = {
     manifest: { path: args.manifest, generation: manifest.network.generation, observedBlock: manifest.network.observedBlock },
     rpc: { url: rpc.url, chainId },
-    block: { number: blockNumber, hash: block.hash, timestamp: Number(blockTimestamp) },
+    block,
     contracts: runtime,
     tokens,
     controller: controllerState,
