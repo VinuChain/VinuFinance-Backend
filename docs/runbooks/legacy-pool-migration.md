@@ -9,8 +9,9 @@ node scripts/reconcile-legacy.mjs --json
 ```
 
 The RPC portion performs only `eth_chainId`, `eth_blockNumber`,
-`eth_getBlockByNumber`, `eth_getCode`, bounded `eth_getLogs`, and read-only
-`eth_call` requests. The report also uses the public HTTPS VinuExplorer v2
+`eth_getBlockByNumber`, `eth_getCode`, bounded `eth_getLogs`, read-only
+`eth_call`, `eth_getTransactionReceipt`, and `trace_transaction` requests. The
+script refuses any other method. The report also uses the public HTTPS VinuExplorer v2
 address-transaction and per-transaction token-transfer endpoints for the
 fixed Controller plus ten legacy pool addresses. It has no signer,
 private-key, token-transfer, governance, pause, or deployment capability.
@@ -40,7 +41,8 @@ historical block, or provider failure returns
 `analytics.availability: "UNAVAILABLE"`; unavailable
 metrics are omitted and never converted to zero. On a head run this is an error
 finding, and the command exits 1. A historical `--block` run never has analytics,
-so there it stays a warning. If the Explorer transfer
+so there it stays a warning. That covers only the missing analytics: a failed RPC
+read, the Controller event scan included, makes a `--block` run exit 1 too. If the Explorer transfer
 endpoint fails, the reconciler uses read-only `trace_transaction` for the
 specific already-discovered transaction and fails closed if that also fails.
 Transfer rows must remain bound to their requested transaction, use the
@@ -54,18 +56,36 @@ manifest's fixed legacy address set and VinuExplorer v2 schema; a new
 deployment generation requires a new address registry and separately reviewed
 provider/schema adapter.
 
-**RPC limits.** When the RPC answers HTTP 429, the reconciler waits and sends the
-same request again, up to 8 attempts. It waits 1 to 75 seconds, or as long as
-`Retry-After` asks if that is longer. All RPC reads together, waits included,
-have a limit of 15 minutes, inside the workflow's 30. These waits do not count
-towards the 120-second analytics budget. If the attempts or the time run out, or
-the RPC fails in another way (other HTTP errors, timeouts, invalid responses), the
-command prints the reason, writes no report and exits 1. A read without a
-valid answer is never reported as a reverted exit, a zero or a warning.
+**RPC limits.** When the RPC answers HTTP 429 or a JSON-RPC rate-limit error, the
+reconciler waits and sends the same request again, up to 8 attempts. It waits 1
+to 75 seconds, or as long as `Retry-After` asks if that is longer. All RPC reads
+together, waits included, have a limit of 15 minutes, inside the workflow's 30.
+These waits do not count towards the 120-second analytics budget.
 
-Every run, successful or not, prints one line to stderr with the number of RPC
-requests sent, HTTP 429 answers and retries, and the total wait. It is not an
-error. Use the exit code to tell whether a run failed.
+If the attempts or the time run out, or an RPC read fails in another way (other
+HTTP errors, timeouts, malformed answers, other JSON-RPC errors), the command
+prints the reason, writes no report and exits 1. Only two JSON-RPC errors are
+answers: an EVM failure in the full-exit simulation is reported as a reverted
+exit, and `missing trie node` for `rewardSupply()` leads to the zero that is
+derived from the transaction and event history.
+
+**Explorer limits.** HTTP 429, HTTP 5xx and timeouts are retried after about 1, 2
+and 4 seconds, or after `Retry-After` up to 30 seconds. These waits count towards
+the 120-second budget. The Explorer can list transactions that are pending or
+newer than the block of the report. Those are left out, but only after the RPC
+confirms with the receipt that they are not in that block or an earlier one.
+
+**Output on stderr.** Each error finding has its own line, with the expected and
+the actual value. Every run, successful or not, also prints one line with the
+number of requests, rate limits and retries, and the total wait. That line is not
+an error. Use the exit code to tell whether a run failed: it is 1 unless the run
+finished.
+
+**RPC URL with a key.** This repository is public, and so are its job logs.
+GitHub prints the workflow's `LEGACY_RPC_URL` in the log of each step. The
+repository variable `VINUFINANCE_LEGACY_READONLY_RPC_URL` is not masked, so use it
+only for a URL without a key. A URL that contains a key must be stored as a
+repository secret, and the workflow changed to read that secret.
 
 This is a current-deployment analytics ledger, not a generic historical
 claims-liability engine. It reports the bounded `Reward` and `TokenClaimed`
