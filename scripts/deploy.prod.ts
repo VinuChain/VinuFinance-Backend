@@ -217,7 +217,7 @@ async function main() {
     // ---- PRE-FLIGHT validation (fail fast: NO on-chain tx until everything is valid) ----
     // This single block runs BEFORE the first `.deploy()` so a bad param can never
     // leave an orphan Controller on-chain. The checks cover every constructor
-    // `require`, plus ABI ranges, token reads and the deployer balance.
+    // `require` on these settings, plus ABI ranges, token reads and the deployer balance.
 
     // -- BasePool constructor requires --
     // _tokens[0] != _tokens[1] — addresses must differ.
@@ -332,8 +332,7 @@ async function main() {
     }
 
     // -- REWARD_COEFFICIENT must fit BasePool's `uint96 _rewardCoefficient` --
-    // A value > 2^96-1 would overflow the constructor arg and
-    // make the BasePool deploy revert AFTER the Controller is already on-chain
+    // A value > 2^96-1 would fail to encode AFTER the Controller is already on-chain
     // (orphan). Range-check it here, before any tx.
     const MAX_UINT96 = BigNumber.from(2).pow(96).sub(1) // 79228162514264337593543950335
     if (BigNumber.from(REWARD_COEFFICIENT).lt(0) || BigNumber.from(REWARD_COEFFICIENT).gt(MAX_UINT96)) {
@@ -355,9 +354,8 @@ async function main() {
     await assertIsContract("COLL_CCY_TOKEN", COLL_CCY_TOKEN)
     await assertIsContract("VOTE_TOKEN", VOTE_TOKEN)
 
-    // Loan token must be a readable ERC20 (decimals()). The value is informational
-    // here — the loan-denominated econ params are operator-provided raw units — but a
-    // failed read means LOAN_CCY_TOKEN is not the ERC20 the operator thinks it is.
+    // The loan token must be a readable ERC20 with at most 30 decimals (BasePool
+    // constructor); readTokenDecimals enforces both.
     const LOAN_TOKEN_DECIMALS = await readTokenDecimals("LOAN_CCY_TOKEN", LOAN_CCY_TOKEN)
     const VOTE_TOKEN_DECIMALS = await readTokenDecimals("VOTE_TOKEN", VOTE_TOKEN)
     if (VOTE_TOKEN_DECIMALS !== 18) {
