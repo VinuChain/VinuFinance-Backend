@@ -199,7 +199,6 @@ Follow the [Post-Deploy Steps](vinuchain.md#post-deploy-steps), then:
 1. [ ] Monitor pool utilization
 2. [ ] Track governance proposals
 3. [ ] Review security alerts
-4. [ ] Plan parameter updates
 
 ## Deployment Records
 

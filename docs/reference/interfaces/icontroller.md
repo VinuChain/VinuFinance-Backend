@@ -217,7 +217,7 @@ function requestTokenDistributionExact(
 ) external returns (uint256 amount);
 ```
 
-Called by a pool to retry a reward that was not credited in full.
+Called by a whitelisted pool to retry a reward that was not credited in full.
 
 ## Inheritance
 

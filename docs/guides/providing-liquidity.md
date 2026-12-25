@@ -129,15 +129,14 @@ To withdraw your deposited tokens:
 
 ```solidity
 function removeLiquidity(
-    address _onBehalfOf,  // Recipient of withdrawn tokens
+    address _onBehalfOf,  // LP whose shares are burned; tokens go to the caller
     uint128 numShares     // Number of LP shares to burn
 ) external;
 ```
 
 **Important considerations:**
-- You can only remove liquidity not currently lent out
-- Your shares may be partially locked in active loans
-- Claim settled loans first to maximize available liquidity
+- You receive your share of the unlent liquidity above the pool's `minLiquidity` reserve
+- Repayments and defaulted collateral are not included: [claim](claiming.md) them separately
 
 ## LP Rewards
 

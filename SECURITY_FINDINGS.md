@@ -54,8 +54,7 @@ liquidityRemoved = numShares * (totalLiquidity - minLiquidity) / totalLpShares
 
 - it **rises** when later LPs add at a different share price, and when a partial
   removal burns shares while leaving the `minLiquidity` buffer behind
-  (concentrating value into the remaining shares);
-- it **rises** further as repayments credit accrued interest into the pool.
+  (concentrating value into the remaining shares).
 
 The tracker never follows those movements. Once the per-share value has risen
 enough, an early small LP's `liquidityRemoved` exceeds its principal-only tracker

@@ -24,7 +24,7 @@ The contracts are based on Myso Finance v1 with additional features. See [Securi
 
 ### What blockchain is VinuFinance on?
 
-VinuFinance is deployed on **VinuChain** (Chain ID: 207).
+VinuFinance is deployed on **VinuChain** (Chain ID: 207). The live pools run an older version of the contracts, which [differs from these pages](../README.md#current-source-and-live-pools).
 
 ## For Borrowers
 
@@ -83,7 +83,7 @@ Your Return = (Your Shares / Total Shares) × Loan Returns
 
 ### Can I withdraw anytime?
 
-You can withdraw liquidity that isn't locked in active loans. After the 120-second minimum period, you can remove your shares. However, if most liquidity is lent out, you may need to wait for loans to settle.
+You can remove your shares any time after the 120-second minimum period. You receive your share of the pool's unlent liquidity above its `minLiquidity` reserve. Your part of the loans made while you held shares stays claimable once they settle.
 
 ### What's the minimum lock period?
 
@@ -163,12 +163,9 @@ Your transaction deadline has expired. Submit a new transaction with a future de
 
 You must wait at least 120 seconds after depositing before removing liquidity.
 
-### "Nothing to claim"
+### A claim fails
 
-Either:
-- You've already claimed from these loans
-- The loans haven't settled yet
-- You weren't an LP when these loans were made
+See [Claiming: Troubleshooting](../guides/claiming.md#troubleshooting) for what each message means.
 
 ### Transaction reverts without reason
 

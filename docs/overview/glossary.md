@@ -150,7 +150,7 @@ An array tracking an LP's share balance at different points in time for accurate
 A Controller snapshot recording total vote token supply and collected revenue for distribution.
 
 ### Total Liquidity
-The loan currency currently in the pool. Borrowing lowers it by the loan amount.
+The liquidity counted for loans and withdrawals, including the `minLiquidity` reserve. Deposits and reinvested claims raise it; loans and removals lower it. Repayments do not change it: LPs claim them separately.
 
 ### Total LP Shares
 The sum of all LP shares across all liquidity providers in a pool.

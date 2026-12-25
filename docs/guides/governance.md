@@ -6,7 +6,7 @@ This guide explains how to participate in VinuFinance protocol governance throug
 
 VinuFinance governance allows token holders to:
 
-1. **Vote on proposals** - Pause/unpause pools, whitelist/dewhitelist for rewards
+1. **Vote on proposals** - Pause/unpause pools, whitelist/dewhitelist them for deposits, borrowing and rewards
 2. **Earn protocol revenue** - Share of fees from all pools
 3. **Stake governance tokens** - Deposit tokens to gain voting power
 
@@ -86,12 +86,12 @@ This withdraws your votes from the proposal.
 
 Proposals execute automatically when:
 
-1. **Threshold reached** - Votes exceed required percentage of total supply
+1. **Threshold reached** - Votes reach the required share of all staked vote tokens
 2. **Deadline not passed** - Must execute before deadline
 3. **Not already executed** - Can only execute once
 
 **For WHITELIST:**
-- The veto holder must also approve, unless that role has been given up
+- The veto holder must also approve, unless the veto holder is the zero address
 
 ## Governance Flow
 

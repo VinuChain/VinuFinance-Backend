@@ -6,12 +6,15 @@ A helper contract that allows approved escrows to withdraw funds on behalf of us
 
 ## Overview
 
-EmergencyWithdrawal provides a safety mechanism for users who cannot access their wallets. An approved escrow (like a trusted party or multisig) can withdraw the user's liquidity and return it to them.
+EmergencyWithdrawal lets an approved escrow (like a trusted party or multisig) withdraw a user's liquidity from a pool and send it to the user's own wallet.
+
+This does not recover funds from a lost wallet: the tokens always go to the wallet that approved the escrow.
+
+On the live pools, approvals [work differently](../../README.md#current-source-and-live-pools).
 
 ## Use Cases
 
-- **Lost Private Key**: User can recover funds via approved escrow
-- **Smart Contract Wallet Issue**: Backup recovery mechanism
+- **Smart Contract Wallet Issue**: The wallet can still receive tokens but cannot call the pool
 - **Institutional Custody**: Compliance or legal requirements
 
 ## Security Model

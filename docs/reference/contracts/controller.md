@@ -287,15 +287,30 @@ function requestTokenDistribution(
     uint128 _liquidity,
     uint32 _duration,
     uint96 _rewardCoefficient
-) external
+) external returns (uint256 amount)
 ```
 
-Requests reward distribution for an LP. **Only callable by whitelisted pools.**
+Requests reward distribution for an LP and returns the amount credited. **Only callable by whitelisted pools.**
 
 **Reward Calculation:**
 ```
 reward = liquidity × duration × rewardCoefficient / REWARD_BASE
 ```
+
+If the reward supply is smaller, only the remaining supply is credited.
+
+---
+
+#### requestTokenDistributionExact
+
+```solidity
+function requestTokenDistributionExact(
+    address _account,
+    uint256 _amount
+) external returns (uint256 amount)
+```
+
+Retries a reward that was not credited in full. **Only callable by whitelisted pools.**
 
 ---
 
@@ -411,12 +426,9 @@ enum Action {
 
 ## Governance Thresholds
 
-| Action | Typical Threshold | Notes |
-|--------|-------------------|-------|
-| PAUSE | 20-30% | Emergency action |
-| UNPAUSE | 30-40% | Restore operations |
-| WHITELIST | 50%+ | Requires veto approval |
-| DEWHITELIST | 30-40% | Remove pool from rewards |
+Each action has its own threshold, set in the constructor as a share of the staked
+vote tokens. Read them with `pauseThreshold()`, `unpauseThreshold()`,
+`whitelistThreshold()` and `dewhitelistThreshold()` (10,000 = 100%).
 
 ## Related
 

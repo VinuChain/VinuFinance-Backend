@@ -68,7 +68,10 @@ Effective LTV = ─────────────────────�
 // For 50% LTV at current prices
 const collateralPrice = 2.0;    // $2 per WVC
 const desiredLTV = 0.5;         // 50%
-const maxLoanPerColl = collateralPrice * desiredLTV; // 1.0
+const maxLoanPerColl = ethers.utils.parseUnits(
+    (collateralPrice * desiredLTV).toFixed(6), // "1.000000"
+    6                                          // USDT decimals
+);
 ```
 
 ### Interest Rate Parameters
@@ -255,9 +258,24 @@ Before deploying, verify:
 
 ## Post-Deployment
 
+### Whitelist the Pool
+
+A pool accepts deposits and lends only once it is whitelisted. Create the
+governance proposal:
+
+```javascript
+await controller.createProposal(
+    pool.address,
+    2,  // WHITELIST action
+    deadline
+);
+```
+
 ### Seed Liquidity
 
-Add initial liquidity to bootstrap the pool:
+After the vote passes, add initial liquidity. The first deposit must be larger
+than `minLiquidity`. Removals never pay out that reserve, so an LP who is alone in
+the pool can't withdraw all of the deposit:
 
 ```javascript
 // Approve and add liquidity
@@ -267,18 +285,6 @@ await pool.addLiquidity(
     seedAmount,
     deadline,
     0  // No referral
-);
-```
-
-### Whitelist for Rewards
-
-Create governance proposal to whitelist:
-
-```javascript
-await controller.createProposal(
-    pool.address,
-    2,  // WHITELIST action
-    deadline
 );
 ```
 

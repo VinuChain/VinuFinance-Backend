@@ -56,7 +56,7 @@ Before borrowing, query the terms you'll receive:
 (
     uint128 loanAmount,       // What you'll receive
     uint128 repaymentAmount,  // What you'll owe
-    uint128 pledgeAmount,     // Collateral needed
+    uint128 pledgeAmount,     // Collateral locked after the fee
     uint256 creatorFee,       // Protocol fee (legacy ABI name)
     uint256 totalLiquidity    // Available liquidity
 ) = pool.loanTerms(collateralAmount);
@@ -82,7 +82,7 @@ console.log("Interest:", terms.repaymentAmount - terms.loanAmount);
 Approve the pool to take your collateral:
 
 ```solidity
-collateralToken.approve(poolAddress, pledgeAmount);
+collateralToken.approve(poolAddress, collateralAmount); // the full amount, fee included
 ```
 
 ### 3. Execute Borrow

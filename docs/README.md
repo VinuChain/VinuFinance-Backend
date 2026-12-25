@@ -71,6 +71,15 @@ VinuFinance is deployed on **VinuChain** (Chain ID: 207) and uses:
 * **USDT** as the primary stablecoin for loan pools
 * **VINU** governance token for voting and rewards
 
+### Current source and live pools
+
+These pages describe the contracts in this repository. The pools live on mainnet
+run an [older version](deployment/legacy-vinuchain.md). On those:
+
+* Pausing a pool stops only borrowing. Deposits and claim reinvestment still work.
+* A pool works without being whitelisted.
+* An emergency withdrawal approval stays active until the user removes it.
+
 ## Based On
 
 VinuFinance is a VinuChain port of [Myso Finance v1](https://github.com/mysofinance/v1-core-protocol) with additional features:

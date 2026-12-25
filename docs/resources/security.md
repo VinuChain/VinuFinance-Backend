@@ -86,7 +86,7 @@ Large deposits/withdrawals can affect interest rates.
 
 **Mitigation:**
 - Three-region rate model smooths changes
-- Large operations have limited rate impact
+- Borrowers can cap what they repay with `_maxRepayLimit`
 - The rate never falls below `r2`; below `liquidityBnd1` it rises above `r1`
 
 #### Liquidity Risk

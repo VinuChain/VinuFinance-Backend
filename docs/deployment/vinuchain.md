@@ -257,9 +257,11 @@ those are the manual steps below.
 5. **Governance bootstrap**: stake VINU in the Controller, create the whitelist
    proposal for the pool, vote, and have the veto holder approve it.
 6. **Smoke test with small amounts**: `addLiquidity` -> `borrow` -> `repay` ->
-   `claim`, then confirm the interest rate, balances and pool state.
-7. **Confirm governance**: after whitelisting, check that LP rewards accrue and
-   that the Controller can pause and unpause the pool.
+   `claim`, then confirm the interest rate, balances and pool state. The first
+   deposit must be larger than `minLiquidity`, and that reserve stays in the pool.
+7. **Confirm governance**: fund rewards with `Controller.depositRewardSupply`,
+   then check that LP rewards accrue and that the Controller can pause and unpause
+   the pool.
 8. **Seed initial liquidity** and check the frontend flows on mainnet.
 
 ## Monitoring
