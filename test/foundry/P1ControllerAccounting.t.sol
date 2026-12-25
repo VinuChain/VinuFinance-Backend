@@ -88,9 +88,8 @@ contract P1ControllerAccountingTest is Test {
         address[3] memory voters = [ALICE, BOB, CAROL];
         for (uint256 i = 0; i < voters.length; i++) {
             vote.mintAndApprove(voters[i], 1, address(controller));
-            vm.startPrank(voters[i]);
+            vm.prank(voters[i]);
             controller.depositVoteToken(1);
-            vm.stopPrank();
         }
         revenue.mintAndApprove(address(this), 10, address(controller));
         controller.depositRevenue(IERC20(address(revenue)), 10);
@@ -120,9 +119,8 @@ contract P1ControllerAccountingTest is Test {
         Controller controller = _newController(vote);
         vote.mintAndApprove(ALICE, 1, address(controller));
         revenue.mintAndApprove(address(this), 20, address(controller));
-        vm.startPrank(ALICE);
+        vm.prank(ALICE);
         controller.depositVoteToken(1);
-        vm.stopPrank();
         controller.depositRevenue(IERC20(address(revenue)), 10);
 
         uint256[] memory tokenSnapshots = new uint256[](2);
@@ -223,12 +221,10 @@ contract P1ControllerAccountingTest is Test {
 
         vote.mintAndApprove(ALICE, 40, address(controller));
         vote.mintAndApprove(CAROL, 60, address(controller));
-        vm.startPrank(ALICE);
+        vm.prank(ALICE);
         controller.depositVoteToken(40);
-        vm.stopPrank();
-        vm.startPrank(CAROL);
+        vm.prank(CAROL);
         controller.depositVoteToken(60);
-        vm.stopPrank();
         vm.startPrank(ALICE);
         controller.createProposal(IPausable(address(pool)), IController.Action.WHITELIST, block.timestamp + 100);
         controller.vote(0);
@@ -238,9 +234,8 @@ contract P1ControllerAccountingTest is Test {
         controller.transferVetoPower(BOB, false);
         vm.prank(BOB);
         controller.transferVetoPower(address(this), false);
-        vm.startPrank(CAROL);
+        vm.prank(CAROL);
         controller.vote(0);
-        vm.stopPrank();
         assertFalse(controller.poolWhitelisted(address(pool)));
         controller.setVetoHolderApproval(0, true);
         assertTrue(controller.poolWhitelisted(address(pool)));
@@ -273,9 +268,8 @@ contract P1ControllerAccountingTest is Test {
         controller.setVetoHolderApproval(0, true);
 
         loan.mintAndApprove(ALICE, 6_000, address(pool));
-        vm.startPrank(ALICE);
+        vm.prank(ALICE);
         pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
-        vm.stopPrank();
 
         vm.warp(1_000_100);
         vm.prank(ALICE);

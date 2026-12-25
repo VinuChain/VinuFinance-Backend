@@ -445,7 +445,7 @@ function collTokenDecimals() external view returns (uint256 _collTokenDecimals)
 | `Claim` | Emitted when LP claims |
 | `Reinvest` | Emitted when claims are reinvested |
 | `ApprovalUpdate` | Emitted when approvals change |
-| `RewardDebtUpdated` | Emitted when a reward is not credited in full, and on every retry of uncredited rewards, even one that credits nothing. `requested` is the amount asked for in that call; `pendingDebt` is what is still owed |
+| `RewardDebtUpdated` | Emitted when a reward is not credited in full, and on every retry of uncredited rewards while the pool is whitelisted, even one that credits nothing. `requested` is the amount asked for in that call; `pendingDebt` is what is still owed |
 
 ## Error Messages
 

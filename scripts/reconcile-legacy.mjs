@@ -1468,16 +1468,16 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
     const pool = manifest.pools.find((item) => item.id === poolPosition.id);
     const token = manifest.tokens[pool.loanToken];
     const key = pool.loanToken;
-    const existing = portfolioByToken.get(key) ?? { token: key, tokenAddress: token.address, decimals: token.decimals, currentPositions: 0, currentShares: 0n, redeemableLiquidity: 0n };
-    existing.currentPositions += poolPosition.currentPositions;
-    existing.currentShares += BigInt(poolPosition.observedShares);
-    existing.redeemableLiquidity += BigInt(poolPosition.observedEntitlement);
-    portfolioByToken.set(key, existing);
+    const tokenTotal = portfolioByToken.get(key) ?? { token: key, tokenAddress: token.address, decimals: token.decimals, currentPositions: 0, currentShares: 0n, redeemableLiquidity: 0n };
+    tokenTotal.currentPositions += poolPosition.currentPositions;
+    tokenTotal.currentShares += BigInt(poolPosition.observedShares);
+    tokenTotal.redeemableLiquidity += BigInt(poolPosition.observedEntitlement);
+    portfolioByToken.set(key, tokenTotal);
     for (const position of poolPosition.positions) {
       const { owner } = position;
-      const existing = portfolioByOwner.get(owner) ?? { owner, currentPositions: 0, positions: [], redeemableByToken: new Map() };
-      existing.currentPositions += 1;
-      existing.positions.push({
+      const user = portfolioByOwner.get(owner) ?? { owner, currentPositions: 0, positions: [], redeemableByToken: new Map() };
+      user.currentPositions += 1;
+      user.positions.push({
         pool: pool.id,
         token: pool.loanToken,
         tokenAddress: token.address,
@@ -1485,8 +1485,8 @@ async function readAnalytics(rpc, manifest, block, callTag, poolReports, control
         redeemableLiquidity: position.entitlement,
         fullExit: position.fullExit,
       });
-      addBigInt(existing.redeemableByToken, pool.loanToken, BigInt(position.entitlement));
-      portfolioByOwner.set(owner, existing);
+      addBigInt(user.redeemableByToken, pool.loanToken, BigInt(position.entitlement));
+      portfolioByOwner.set(owner, user);
     }
   }
   const portfolio = [...portfolioByToken.values()].map((value) => ({ ...value, currentShares: value.currentShares.toString(), redeemableLiquidity: value.redeemableLiquidity.toString() }));
