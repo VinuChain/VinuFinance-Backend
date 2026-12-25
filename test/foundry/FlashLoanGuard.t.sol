@@ -133,12 +133,8 @@ contract FlashLoanGuardTest is Test {
         // Fund the EOA directly too: test B has the EOA call the pool itself (no
         // forwarder), so the EOA must hold the tokens and approve the pool. This is
         // the REALISTIC normal-user case where _onBehalfOf == msg.sender == tx.origin.
-        loanCcy.mintTo(EOA, type(uint128).max);
-        collCcy.mintTo(EOA, type(uint128).max);
-        vm.startPrank(EOA, EOA);
-        loanCcy.approve(address(pool), type(uint256).max);
-        collCcy.approve(address(pool), type(uint256).max);
-        vm.stopPrank();
+        loanCcy.mintAndApprove(EOA, type(uint128).max, address(pool));
+        collCcy.mintAndApprove(EOA, type(uint128).max, address(pool));
 
         // HELPER approves the EOA to addLiquidity on its behalf (ApprovalTypes index 1
         // = ADD_LIQUIDITY => bit 1<<1 = 2). The EOA's loanCcy allowance (above) funds

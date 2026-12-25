@@ -172,7 +172,7 @@ See [Claiming: Troubleshooting](../guides/claiming.md#troubleshooting) for what 
 - Check you have enough balance for the transaction
 - Verify token approvals
 - Ensure deadline hasn't passed
-- Check the pool isn't paused (for loans, deposits and reinvesting claims)
+- Check the pool isn't paused (for new loans, deposits and reinvesting claims)
 
 ## Getting Help
 

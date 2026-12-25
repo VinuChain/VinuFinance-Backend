@@ -49,15 +49,9 @@ contract RewardUnderflowReproTest is Test {
             CREATOR_FEE, MIN_LIQUIDITY, IController(address(controller)), REWARD_COEFFICIENT
         );
 
-        _fund(LP_SEED);
-        _fund(LP_SMALL);
-        _fund(LP_BIG);
-    }
-
-    function _fund(address who) internal {
-        loanCcy.mintTo(who, type(uint128).max);
-        vm.prank(who);
-        loanCcy.approve(address(pool), type(uint256).max);
+        loanCcy.mintAndApprove(LP_SEED, type(uint128).max, address(pool));
+        loanCcy.mintAndApprove(LP_SMALL, type(uint128).max, address(pool));
+        loanCcy.mintAndApprove(LP_BIG, type(uint128).max, address(pool));
     }
 
     function test_S1_FIXED_removeLiquidity_succeeds_after_saturating_fix() public {

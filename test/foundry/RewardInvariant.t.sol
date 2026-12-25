@@ -95,12 +95,8 @@ contract RewardInvariantTest is Test {
     }
 
     function _fund(address who) internal {
-        loanCcy.mintTo(who, type(uint128).max);
-        collCcy.mintTo(who, type(uint128).max);
-        vm.startPrank(who);
-        loanCcy.approve(address(pool), type(uint256).max);
-        collCcy.approve(address(pool), type(uint256).max);
-        vm.stopPrank();
+        loanCcy.mintAndApprove(who, type(uint128).max, address(pool));
+        collCcy.mintAndApprove(who, type(uint128).max, address(pool));
     }
 
     /**

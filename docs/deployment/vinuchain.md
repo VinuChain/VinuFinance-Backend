@@ -68,8 +68,9 @@ Add VinuChain to MetaMask:
 Verification is a release-recording step, not proof that the current checkout
 matches an existing mainnet address. For the immutable `legacy-mainnet-v1`
 generation, use [`legacy-vinuchain.md`](legacy-vinuchain.md). It
-names the source commit and shows how the deployed bytecode was compared with it. The
-original compiler input is not available, so the pools are not verified on the Explorer.
+names the source commit and shows that the deployed bytecode matches it, except for the
+compiler metadata. The original compiler input is not available, so the pools are not
+verified on the Explorer.
 Only the original operator, with that original compiler input and constructor
 arguments, can submit a valid explorer verification request. Do not submit the
 current checkout’s artifacts or copied illustrative values for those addresses.

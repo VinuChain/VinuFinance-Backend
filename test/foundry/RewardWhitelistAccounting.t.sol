@@ -74,30 +74,26 @@ contract RewardWhitelistAccountingTest is Test {
     uint96 constant REWARD_COEFFICIENT = 1e15;
     address constant ALICE = address(0xA11CE);
 
-    function _newPool(
-        TestToken loan,
-        ZeroDecimalTestToken collateral,
-        ToggleRewardController controller
-    ) internal returns (BasePool pool) {
+    TestToken loan;
+    ToggleRewardController controller;
+    BasePool pool;
+
+    function setUp() public {
+        vm.warp(1_000_000);
+        loan = new TestToken("Reward loan", "RWL");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
+        controller = new ToggleRewardController();
         pool = new BasePool(
             tokenPair(loan, collateral), 0, LOAN_TENOR, 1, uintPair(2e17, 2e16), uintPair(5_000, 10_000),
             200, 0, 5_000, IController(address(controller)), REWARD_COEFFICIENT
         );
+
+        loan.mintAndApprove(ALICE, 6_000, address(pool));
+        vm.prank(ALICE);
+        pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
     }
 
     function test_dewhitelistUpdateRewhitelistCannotCreateCollectibleRewardDebt() public {
-        vm.warp(1_000_000);
-        TestToken loan = new TestToken("Reward loan", "RWL");
-        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
-        ToggleRewardController controller = new ToggleRewardController();
-        BasePool pool = _newPool(loan, collateral, controller);
-
-        loan.mintTo(ALICE, 6_000);
-        vm.startPrank(ALICE);
-        loan.approve(address(pool), type(uint256).max);
-        pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
-        vm.stopPrank();
-
         controller.setWhitelisted(false);
         vm.warp(1_000_100);
         vm.prank(ALICE);
@@ -120,18 +116,6 @@ contract RewardWhitelistAccountingTest is Test {
     }
 
     function test_unreadableWhitelistPreservesEligibleRewardDebt() public {
-        vm.warp(1_000_000);
-        TestToken loan = new TestToken("Reward loan", "RWL");
-        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
-        ToggleRewardController controller = new ToggleRewardController();
-        BasePool pool = _newPool(loan, collateral, controller);
-
-        loan.mintTo(ALICE, 6_000);
-        vm.startPrank(ALICE);
-        loan.approve(address(pool), type(uint256).max);
-        pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
-        vm.stopPrank();
-
         controller.setFailWhitelistRead(true);
         vm.warp(1_000_100);
         vm.prank(ALICE);

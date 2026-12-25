@@ -143,7 +143,7 @@ event RewardDebtUpdated(
 )
 ```
 
-Emitted when an LP's uncredited reward changes.
+Emitted when a reward is not credited in full, and on every retry of uncredited rewards, even one that credits nothing. `requested` is the amount asked for in that call; `pendingDebt` is what is still owed.
 
 ---
 

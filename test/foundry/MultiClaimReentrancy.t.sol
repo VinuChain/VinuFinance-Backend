@@ -4,6 +4,7 @@ pragma solidity ^0.8.0;
 import "forge-std/Test.sol";
 import {MultiClaim} from "../../contracts/MultiClaim.sol";
 import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
+import {uintPair} from "./mocks/Pairs.sol";
 import {TestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -63,9 +64,7 @@ contract MultiClaimReentrancyTest is Test {
 
     function test_claimMultiple_rejectsInnerGapBeforePoolClaim() public {
         uint256[][] memory idxs = new uint256[][](1);
-        idxs[0] = new uint256[](2);
-        idxs[0][0] = 1;
-        idxs[0][1] = 3;
+        idxs[0] = uintPair(1, 3);
         bool[] memory reinvest = new bool[](1);
         vm.expectRevert(bytes("MultiClaim: Non-consecutive loan indices."));
         multiClaim.claimMultiple(IBasePool(address(stub)), idxs, reinvest, block.timestamp);

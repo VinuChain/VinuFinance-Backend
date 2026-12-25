@@ -119,8 +119,8 @@ and no report, with `--block` too.
 Missing or invalid Explorer configuration is represented as `UNAVAILABLE`
 without echoing the rejected URL.
 The reconciler covers only the addresses in the manifest and the v2 API of
-VinuExplorer. A new deployment generation needs its own manifest and a review of
-the script.
+VinuExplorer. A new deployment generation needs its own manifest and
+reviewed changes to the script, which expects exactly ten pools.
 
 **RPC limits.** When the RPC answers HTTP 429 or a JSON-RPC rate-limit error, the
 reconciler waits and sends the same request again, up to 8 attempts. It waits 1

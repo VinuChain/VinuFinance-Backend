@@ -72,9 +72,8 @@ contract P1ControllerAccountingTest is Test {
     }
 
     function _voteFor(Controller controller, TestToken vote, IPausable target, uint256 amount) internal {
-        vote.mintTo(ALICE, amount);
+        vote.mintAndApprove(ALICE, amount, address(controller));
         vm.startPrank(ALICE);
-        vote.approve(address(controller), type(uint256).max);
         controller.depositVoteToken(amount);
         controller.createProposal(target, IController.Action.WHITELIST, block.timestamp + 100);
         vm.stopPrank();
@@ -88,14 +87,12 @@ contract P1ControllerAccountingTest is Test {
 
         address[3] memory voters = [ALICE, BOB, CAROL];
         for (uint256 i = 0; i < voters.length; i++) {
-            vote.mintTo(voters[i], 1);
+            vote.mintAndApprove(voters[i], 1, address(controller));
             vm.startPrank(voters[i]);
-            vote.approve(address(controller), type(uint256).max);
             controller.depositVoteToken(1);
             vm.stopPrank();
         }
-        revenue.mintTo(address(this), 10);
-        revenue.approve(address(controller), type(uint256).max);
+        revenue.mintAndApprove(address(this), 10, address(controller));
         controller.depositRevenue(IERC20(address(revenue)), 10);
 
         uint256[3] memory before;
@@ -121,23 +118,18 @@ contract P1ControllerAccountingTest is Test {
         TestToken vote = new TestToken("Vote", "VOTE");
         TestToken revenue = new TestToken("Revenue", "REV");
         Controller controller = _newController(vote);
-        vote.mintTo(ALICE, 1);
-        revenue.mintTo(address(this), 20);
+        vote.mintAndApprove(ALICE, 1, address(controller));
+        revenue.mintAndApprove(address(this), 20, address(controller));
         vm.startPrank(ALICE);
-        vote.approve(address(controller), type(uint256).max);
         controller.depositVoteToken(1);
         vm.stopPrank();
-        revenue.approve(address(controller), type(uint256).max);
         controller.depositRevenue(IERC20(address(revenue)), 10);
 
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(revenue));
-        tokens[1] = IERC20(address(revenue));
         uint256[] memory tokenSnapshots = new uint256[](2);
         uint256[] memory accountSnapshots = new uint256[](2);
         vm.expectRevert(bytes("Already claimed."));
         vm.prank(ALICE);
-        controller.claimMultiple(tokens, tokenSnapshots, accountSnapshots);
+        controller.claimMultiple(tokenPair(revenue, revenue), tokenSnapshots, accountSnapshots);
         assertFalse(controller.hasClaimedSnapshot(IERC20(address(revenue)), 0, ALICE));
 
         IERC20[] memory tooManyTokens = new IERC20[](51);
@@ -229,14 +221,12 @@ contract P1ControllerAccountingTest is Test {
         Controller controller = _newController(vote);
         BasePool pool = _newPool(loan, collateral, controller);
 
-        vote.mintTo(ALICE, 40);
-        vote.mintTo(CAROL, 60);
+        vote.mintAndApprove(ALICE, 40, address(controller));
+        vote.mintAndApprove(CAROL, 60, address(controller));
         vm.startPrank(ALICE);
-        vote.approve(address(controller), type(uint256).max);
         controller.depositVoteToken(40);
         vm.stopPrank();
         vm.startPrank(CAROL);
-        vote.approve(address(controller), type(uint256).max);
         controller.depositVoteToken(60);
         vm.stopPrank();
         vm.startPrank(ALICE);
@@ -260,9 +250,8 @@ contract P1ControllerAccountingTest is Test {
         Controller zeroController = _newController(vote);
         BasePool zeroPool = _newPool(loan, collateral, zeroController);
         zeroController.transferVetoPower(address(0), true);
-        vote.mintTo(ALICE, 100);
+        vote.mintAndApprove(ALICE, 100, address(zeroController));
         vm.startPrank(ALICE);
-        vote.approve(address(zeroController), type(uint256).max);
         zeroController.depositVoteToken(100);
         zeroController.createProposal(IPausable(address(zeroPool)), IController.Action.WHITELIST, block.timestamp + 100);
         zeroController.vote(0);
@@ -283,9 +272,8 @@ contract P1ControllerAccountingTest is Test {
         controller.vote(0);
         controller.setVetoHolderApproval(0, true);
 
-        loan.mintTo(ALICE, 6_000);
+        loan.mintAndApprove(ALICE, 6_000, address(pool));
         vm.startPrank(ALICE);
-        loan.approve(address(pool), type(uint256).max);
         pool.addLiquidity(ALICE, 6_000, block.timestamp, 0);
         vm.stopPrank();
 
@@ -295,8 +283,7 @@ contract P1ControllerAccountingTest is Test {
         uint256 debt = pool.pendingRewardDebt(ALICE);
         assertEq(debt, 600_000);
 
-        vote.mintTo(address(this), 100);
-        vote.approve(address(controller), type(uint256).max);
+        vote.mintAndApprove(address(this), 100, address(controller));
         controller.depositRewardSupply(100);
         assertEq(pool.retryPendingReward(ALICE, 200), 100);
         assertEq(pool.pendingRewardDebt(ALICE), debt - 100);
