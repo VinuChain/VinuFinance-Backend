@@ -34,22 +34,34 @@ contract:
 | Collected rewards | Transfer logs from the Controller, `DepositedVoteToken` | `Reward` events |
 
 All events are read in one scan. When borrow fees explain the revenue of each token,
-fees, claims and votes explain each balance, and there are no rewards, nothing else
-can have happened, and the run stops there. Otherwise it also scans the Transfer
-logs to and from the Controller, which adds two scans. Those logs must add up to the
-Controller's balances.
+fees, claims and votes explain each balance, and there is no reward supply and no
+`Reward` above zero, the events explain the whole state, and the run stops there.
+Otherwise it also scans the Transfer logs to and from the Controller, which adds two
+scans. Those logs must add up to the Controller's balances.
 
 An RPC node can leave out logs without an error, for example when it is behind. A
 missing Controller event would then look like a plain transfer, so the events must match
-the Controller's state at the block of the report. Two kinds of missing events change
-no total and cannot be noticed this way: a `Reward` of zero, and events that cancel each
-other out, such as a vote deposit and its withdrawal that are both missing. Only the
-lists and counts of events would then be too short, not the amounts. The same goes for
-liquidity events that no current position depends on.
+the Controller's state at the block of the report. The state does not show every missing
+event ([#41](https://github.com/VinuChain/VinuFinance-Backend/issues/41)).
 
-A missing `Reward` for an account that never was an LP of these ten pools cannot be
-noticed either. Only another whitelisted pool could give one: these ten have a
-`rewardCoefficient` of zero, so their rewards are zero, and the run checks that value.
+These make only lists and counts too short, not the amounts:
+
+- a `Reward` of zero
+- events that cancel each other out, such as a vote deposit and its withdrawal
+- liquidity events that no current position depends on
+
+These can make an amount wrong, and the run does not notice it:
+
+- **A claim, when the Transfer logs are not scanned.** A missing claim is then noticed
+  only through the balance, so a plain transfer of the same amount to the Controller
+  would hide it. `claimedByToken` would be too low.
+- **A `Reward` above zero, when the whole reward supply was given out and collected.** If
+  the Transfer logs are not scanned, the supply paid in, the rewards and the collections
+  would all show zero, and `rewards.proof` would say so too.
+- **A `Reward` above zero for an account that never was an LP of these ten pools.**
+
+Only another whitelisted pool could give a reward above zero: these ten have a
+`rewardCoefficient` of zero, and the run checks that value.
 
 The node refuses a range with too many logs for one answer (more than 10,000). The
 script then halves the range and reads both halves, up to 1,000 requests per scan. If a
