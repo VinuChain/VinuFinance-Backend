@@ -4,13 +4,8 @@ pragma solidity ^0.8.0;
 import "forge-std/Test.sol";
 import {Controller} from "../../contracts/Controller.sol";
 import {RevenueInvariantHandler} from "./RevenueInvariant.handler.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {TestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-
-contract TestToken is ERC20 {
-    constructor(string memory n, string memory s) ERC20(n, s) {}
-    function mintTo(address to, uint256 amount) external { _mint(to, amount); }
-}
 
 contract RevenueInvariantTest is Test {
     Controller controller;

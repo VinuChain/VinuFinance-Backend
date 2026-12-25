@@ -4,24 +4,9 @@ pragma solidity ^0.8.0;
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/interfaces/IERC165.sol";
-
-contract RewardWhitelistToken is ERC20 {
-    constructor(string memory name_, string memory symbol_) ERC20(name_, symbol_) {}
-
-    function mintTo(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
-
-contract RewardWhitelistCollateral is RewardWhitelistToken {
-    constructor() RewardWhitelistToken("Reward collateral", "RWC") {}
-
-    function decimals() public pure override returns (uint8) {
-        return 0;
-    }
-}
 
 contract ToggleRewardController is IController {
     uint256 constant REWARD_BASE = 10 ** 18;
@@ -89,8 +74,8 @@ contract RewardWhitelistAccountingTest is Test {
     address constant ALICE = address(0xA11CE);
 
     function _newPool(
-        RewardWhitelistToken loan,
-        RewardWhitelistCollateral collateral,
+        TestToken loan,
+        ZeroDecimalTestToken collateral,
         ToggleRewardController controller
     ) internal returns (BasePool pool) {
         IERC20[] memory tokens = new IERC20[](2);
@@ -109,8 +94,8 @@ contract RewardWhitelistAccountingTest is Test {
 
     function test_dewhitelistUpdateRewhitelistCannotCreateCollectibleRewardDebt() public {
         vm.warp(1_000_000);
-        RewardWhitelistToken loan = new RewardWhitelistToken("Reward loan", "RWL");
-        RewardWhitelistCollateral collateral = new RewardWhitelistCollateral();
+        TestToken loan = new TestToken("Reward loan", "RWL");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
         ToggleRewardController controller = new ToggleRewardController();
         BasePool pool = _newPool(loan, collateral, controller);
 
@@ -143,8 +128,8 @@ contract RewardWhitelistAccountingTest is Test {
 
     function test_unreadableWhitelistPreservesEligibleRewardDebt() public {
         vm.warp(1_000_000);
-        RewardWhitelistToken loan = new RewardWhitelistToken("Reward loan", "RWL");
-        RewardWhitelistCollateral collateral = new RewardWhitelistCollateral();
+        TestToken loan = new TestToken("Reward loan", "RWL");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
         ToggleRewardController controller = new ToggleRewardController();
         BasePool pool = _newPool(loan, collateral, controller);
 

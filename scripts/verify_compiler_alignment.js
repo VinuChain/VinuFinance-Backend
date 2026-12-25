@@ -38,8 +38,7 @@ function assert(condition, message) {
 }
 
 function readJson(file) {
-  const resolved = path.isAbsolute(file) ? file : path.join(root, file);
-  return JSON.parse(fs.readFileSync(resolved, "utf8"));
+  return JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
 }
 
 function readResolvedForgeConfig() {
@@ -70,8 +69,7 @@ function readTomlBoolean(source, key) {
 }
 
 function readTomlNumber(source, key) {
-  const value = readTomlValue(source, key);
-  return value === undefined ? undefined : Number(value);
+  return Number(readTomlValue(source, key));
 }
 
 function normalizeBytecode(bytecode) {
@@ -134,7 +132,7 @@ function canonicalFunctionSignatures(abi) {
 }
 
 // These methods are security/accounting surface, so checking ABI equality is
-// not enough: both build paths must expose them explicitly.
+// not enough: the shared ABI must contain them.
 const requiredFunctions = {
   BasePool: [
     "getCurrentLpShares(address)",
@@ -199,13 +197,9 @@ for (const name of contracts) {
   const hardhat = readJson(path.join("artifacts", "contracts", `${name}.sol`, `${name}.json`));
   const foundry = readJson(path.join("out", `${name}.sol`, `${name}.json`));
   const hardhatInitCode = bytecodeBytes(hardhat.bytecode, `${name} Hardhat init`);
-  const foundryInitCode = bytecodeBytes(foundry.bytecode.object, `${name} Foundry init`);
   const hardhatRuntimeCode = bytecodeBytes(hardhat.deployedBytecode, `${name} Hardhat runtime`);
-  const foundryRuntimeCode = bytecodeBytes(foundry.deployedBytecode.object, `${name} Foundry runtime`);
   assert(hardhatRuntimeCode.length <= sizeLimits.runtimeBytes, `${name}: runtime bytecode exceeds ${sizeLimits.runtimeBytes} bytes`);
   assert(hardhatInitCode.length <= sizeLimits.initBytes, `${name}: init bytecode exceeds ${sizeLimits.initBytes} bytes`);
-  assert(foundryRuntimeCode.length <= sizeLimits.runtimeBytes, `${name}: Foundry runtime bytecode exceeds ${sizeLimits.runtimeBytes} bytes`);
-  assert(foundryInitCode.length <= sizeLimits.initBytes, `${name}: Foundry init bytecode exceeds ${sizeLimits.initBytes} bytes`);
   assert(
     normalizeBytecode(hardhat.bytecode) === normalizeBytecode(foundry.bytecode.object),
     `${name}: exact init bytecode differs`,
@@ -215,30 +209,22 @@ for (const name of contracts) {
     `${name}: exact deployed runtime bytecode differs`,
   );
   const hardhatInit = stripMetadata(hardhat.bytecode);
-  const foundryInit = stripMetadata(foundry.bytecode.object);
   const hardhatRuntime = stripMetadata(hardhat.deployedBytecode);
-  const foundryRuntime = stripMetadata(foundry.deployedBytecode.object);
-  assert(hardhatInit.equals(foundryInit), `${name}: metadata-stripped init bytecode differs`);
-  assert(hardhatRuntime.equals(foundryRuntime), `${name}: metadata-stripped deployed runtime bytecode differs`);
   const hardhatAbi = canonicalAbi(hardhat.abi || []);
   const foundryAbi = canonicalAbi(foundry.abi || []);
   assert(JSON.stringify(hardhatAbi) === JSON.stringify(foundryAbi), `${name}: canonical ABI differs`);
   const hardhatFunctions = canonicalFunctionSignatures(hardhat.abi || []);
-  const foundryFunctions = canonicalFunctionSignatures(foundry.abi || []);
   for (const signature of requiredFunctions[name] || []) {
     assert(hardhatFunctions.has(signature), `${name}: Hardhat ABI is missing ${signature}`);
-    assert(foundryFunctions.has(signature), `${name}: Foundry ABI is missing ${signature}`);
   }
   comparisons.push({
     contract: name,
     initCodeBytes: hardhatInitCode.length,
     initBytes: hardhatInit.length,
     hardhatInitSha256: shortHash(hardhatInit),
-    foundryInitSha256: shortHash(foundryInit),
     runtimeCodeBytes: hardhatRuntimeCode.length,
     runtimeBytes: hardhatRuntime.length,
     hardhatSha256: shortHash(hardhatRuntime),
-    foundrySha256: shortHash(foundryRuntime),
     abiEntries: hardhatAbi.length,
   });
 }

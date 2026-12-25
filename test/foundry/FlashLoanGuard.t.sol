@@ -3,19 +3,10 @@ pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
-import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {TestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-
-contract GuardTestToken is ERC20 {
-    constructor() ERC20("Test", "TST") {}
-
-    function mintTo(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
 
 /**
  * @title Forwarder
@@ -27,19 +18,13 @@ contract GuardTestToken is ERC20 {
  *
  * The Forwarder is the LP/borrower of record (_onBehalfOf == address(this)); it
  * holds the loan/collateral tokens and grants the pool allowance, because
- * addLiquidity/borrow pull funds from msg.sender (== this contract). Several
- * Forwarders driven by ONE EOA model one attacker controlling multiple positions
- * while sharing a single tx.origin-keyed guard entry.
+ * addLiquidity/borrow pull funds from msg.sender (== this contract).
  */
 contract Forwarder {
     BasePool public immutable pool;
-    IERC20 public immutable loanCcy;
-    IERC20 public immutable collCcy;
 
     constructor(BasePool _pool, IERC20 _loanCcy, IERC20 _collCcy) {
         pool = _pool;
-        loanCcy = _loanCcy;
-        collCcy = _collCcy;
         // Pre-approve the pool to pull both currencies from this contract.
         _loanCcy.approve(address(_pool), type(uint256).max);
         _collCcy.approve(address(_pool), type(uint256).max);
@@ -47,10 +32,6 @@ contract Forwarder {
 
     function addLiquidity(uint128 amount, uint256 deadline) external {
         pool.addLiquidity(address(this), amount, deadline, 0);
-    }
-
-    function removeLiquidity(uint128 numShares) external {
-        pool.removeLiquidity(address(this), numShares);
     }
 
     function borrow(
@@ -66,17 +47,16 @@ contract Forwarder {
 /**
  * @title FlashLoanGuardTest
  * @notice Pins the invariant behind audit finding S5 — the same-block
- *         "add-then-borrow" flash-loan guard in BasePool and the (benign)
- *         clear-key asymmetry.
+ *         "add-then-borrow" flash-loan guard in BasePool, which removing
+ *         liquidity must not clear.
  *
  * The guard (`lastAddOfTxOrigin`, keyed by tx.origin):
  *   - SET   in _addLiquidity   : lastAddOfTxOrigin[tx.origin] = block.timestamp
  *   - CHECK in borrow          : reverts "Invalid operation." if
  *                                lastAddOfTxOrigin[tx.origin] == block.timestamp
- *   - (formerly) CLEARED in removeLiquidity, but keyed by _onBehalfOf — never
- *     tx.origin. That clear was dead w.r.t. the guard and was removed in S5; this
- *     test pins that removing it changed nothing AND that the guard cannot be
- *     bypassed via remove in the same block as a fresh add.
+ *   - (formerly) CLEARED in removeLiquidity, keyed by _onBehalfOf. S5 removed that
+ *     clear because it let an EOA acting for itself clear its own guard; test B pins
+ *     that a remove in the same block as a fresh add cannot bypass the guard.
  *
  * Because the guard stores the CURRENT block.timestamp and is compared against the
  * CURRENT block.timestamp, it auto-expires when the block advances; no explicit
@@ -87,10 +67,9 @@ contract Forwarder {
 contract FlashLoanGuardTest is Test {
     BasePool pool;
     MockRewardController controller;
-    GuardTestToken loanCcy;
-    GuardTestToken collCcy;
-    Forwarder fwd; // primary attacker position
-    Forwarder aged; // an older position owned by the SAME EOA (removable)
+    TestToken loanCcy;
+    TestToken collCcy;
+    Forwarder fwd; // attacker position
 
     address constant EOA = address(0xE0A);
     // A second account the attacker EOA controls; it approves the EOA to add on its
@@ -98,7 +77,7 @@ contract FlashLoanGuardTest is Test {
     // HELPER's earliestRemove) while the EOA removes its OWN aged record same-block.
     address constant HELPER = address(0xBEEF);
 
-    // 18-decimal pool params (mirrors the demo deploy.ts shape) so that loanTerms
+    // 18-decimal pool params so that loanTerms
     // yields a real, repayable loan for the amounts used below.
     uint256 constant BASE = 1e18;
     uint256 constant LOAN_TENOR = 86400;
@@ -124,8 +103,8 @@ contract FlashLoanGuardTest is Test {
         // Non-trivial, uint32-safe timestamp.
         vm.warp(1_000_000);
 
-        loanCcy = new GuardTestToken();
-        collCcy = new GuardTestToken();
+        loanCcy = new TestToken("Loan", "LOAN");
+        collCcy = new TestToken("Collateral", "COLL");
         controller = new MockRewardController();
         controller.setRewardSupply(type(uint128).max);
 
@@ -154,12 +133,11 @@ contract FlashLoanGuardTest is Test {
         );
 
         fwd = new Forwarder(pool, IERC20(address(loanCcy)), IERC20(address(collCcy)));
-        aged = new Forwarder(pool, IERC20(address(loanCcy)), IERC20(address(collCcy)));
 
-        // Fund both forwarders (each is msg.sender for its pool calls, so it must
-        // hold and approve the tokens). Generous supply; allowance set in ctor.
-        _fund(address(fwd));
-        _fund(address(aged));
+        // The forwarder is msg.sender for its pool calls, so it must hold the tokens.
+        // Its constructor sets the allowance.
+        loanCcy.mintTo(address(fwd), type(uint128).max);
+        collCcy.mintTo(address(fwd), type(uint128).max);
 
         // Fund the EOA directly too: test B has the EOA call the pool itself (no
         // forwarder), so the EOA must hold the tokens and approve the pool. This is
@@ -179,15 +157,7 @@ contract FlashLoanGuardTest is Test {
         pool.setApprovals(EOA, 2);
     }
 
-    function _fund(address who) internal {
-        loanCcy.mintTo(who, type(uint128).max);
-        collCcy.mintTo(who, type(uint128).max);
-    }
-
-    // Shares minted by the pool for a fresh add into an empty position (matches
-    // BasePool._addLiquidity: newLpShares = amount * 1000 / minLiquidity when
-    // totalLpShares == 0; for the aged forwarder the pool is non-empty so we read
-    // the actual last shares from getLpInfo instead).
+    // Current LP shares of `who`
     function _lastShares(address who) internal view returns (uint128) {
         (, , , uint256[] memory sharesOverTime, ) = pool.getLpInfo(who);
         return uint128(sharesOverTime[sharesOverTime.length - 1]);
@@ -210,7 +180,7 @@ contract FlashLoanGuardTest is Test {
      *
      *     Why the naive "remove your own position right after adding to it" does NOT
      *     work: addLiquidity sets earliestRemove = now + MIN_LPING_PERIOD on the SAME
-     *     LP record it adds to (BasePool.sol:874-875), so removing THAT record in the
+     *     LP record it adds to, so removing THAT record in the
      *     same block reverts "Too early to remove." The attacker therefore splits the
      *     fresh add and the remove across TWO LP records it controls:
      *
@@ -236,9 +206,8 @@ contract FlashLoanGuardTest is Test {
      *     This test genuinely PINS S5 as a SECURITY fix: it fails BOTH against the
      *     original `delete lastAddOfTxOrigin[_onBehalfOf]` (since _onBehalfOf == EOA
      *     here, that delete clears the EOA's guard -> borrow would succeed = bypass)
-     *     AND against the `delete lastAddOfTxOrigin[tx.origin]` re-key. The implementer
-     *     mutation-tested both (see commit message / report): re-adding either delete
-     *     makes step 3 NOT revert.
+     *     AND against the `delete lastAddOfTxOrigin[tx.origin]` re-key. Re-adding
+     *     either delete makes step 3 NOT revert.
      */
     function test_B_sameBlock_freshAddOnBehalf_removeOwnAged_borrow_still_reverts() public {
         // Seed an AGED position in the EOA's OWN name (EOA calls the pool directly).

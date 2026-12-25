@@ -4,25 +4,17 @@ pragma solidity ^0.8.0;
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {EmergencyWithdrawal} from "../../contracts/EmergencyWithdrawal.sol";
-import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/interfaces/IERC165.sol";
 
-contract P1Token is ERC20 {
-    constructor(string memory name_, string memory symbol_) ERC20(name_, symbol_) {}
-
-    function mintTo(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
-
-contract P1ApprovalToken is P1Token {
+contract P1ApprovalToken is TestToken {
     bool public failApproval;
 
-    constructor() P1Token("P1 approval token", "P1A") {}
+    constructor() TestToken("P1 approval token", "P1A") {}
 
     function setFailApproval(bool fail) external {
         failApproval = fail;
@@ -34,23 +26,13 @@ contract P1ApprovalToken is P1Token {
     }
 }
 
-contract P1CollateralToken is P1Token {
-    constructor() P1Token("P1 collateral", "P1C") {}
-
-    function decimals() public pure override returns (uint8) {
-        return 0;
-    }
-}
-
 contract P1Controller is IController {
     bool public poolsWhitelisted = true;
     bool public failRevenue;
-    bool public noOpRevenue;
     bool public partialRevenue;
 
-    function setRevenueMode(bool fail, bool noOp) external {
+    function setFailRevenue(bool fail) external {
         failRevenue = fail;
-        noOpRevenue = noOp;
     }
 
     function setPartialRevenue(bool enabled) external {
@@ -72,10 +54,8 @@ contract P1Controller is IController {
     function depositRevenue(IERC20 token, uint256 amount) external payable override {
         require(msg.value == 0, "Native value unsupported.");
         require(!failRevenue, "Revenue unavailable.");
-        if (!noOpRevenue) {
-            uint256 credited = partialRevenue ? amount / 2 : amount;
-            require(token.transferFrom(msg.sender, address(this), credited), "Revenue transfer failed.");
-        }
+        uint256 credited = partialRevenue ? amount / 2 : amount;
+        require(token.transferFrom(msg.sender, address(this), credited), "Revenue transfer failed.");
     }
 
     function requestTokenDistribution(
@@ -91,10 +71,6 @@ contract P1Controller is IController {
 
     function pausePool(IPausable pool) external {
         pool.pause();
-    }
-
-    function unpausePool(IPausable pool) external {
-        pool.unpause();
     }
 }
 
@@ -115,22 +91,22 @@ contract P1AccountingTest is Test {
     address constant LP3 = address(0xC0FFEE);
     address constant BORROWER = address(0xD00D);
 
-    function _pool(P1Token loan, P1CollateralToken collateral) internal returns (BasePool pool) {
+    function _pool(TestToken loan, ZeroDecimalTestToken collateral) internal returns (BasePool pool) {
         MockRewardController controller = new MockRewardController();
         pool = _poolWithController(loan, collateral, IController(address(controller)));
     }
 
     function _poolWithController(
-        P1Token loan,
-        P1CollateralToken collateral,
+        TestToken loan,
+        ZeroDecimalTestToken collateral,
         IController controller
     ) internal returns (BasePool pool) {
         pool = _poolWithControllerAndCoefficient(loan, collateral, controller, REWARD_COEFFICIENT);
     }
 
     function _poolWithControllerAndCoefficient(
-        P1Token loan,
-        P1CollateralToken collateral,
+        TestToken loan,
+        ZeroDecimalTestToken collateral,
         IController controller,
         uint96 coefficient
     ) internal returns (BasePool pool) {
@@ -158,14 +134,14 @@ contract P1AccountingTest is Test {
         );
     }
 
-    function _fundAndApprove(P1Token token, address account, uint256 amount, address spender) internal {
+    function _fundAndApprove(TestToken token, address account, uint256 amount, address spender) internal {
         token.mintTo(account, amount);
         vm.startPrank(account);
         token.approve(spender, type(uint256).max);
         vm.stopPrank();
     }
 
-    function _seedThreeLps(BasePool pool, P1Token loan) internal {
+    function _seedThreeLps(BasePool pool, TestToken loan) internal {
         _fundAndApprove(loan, LP1, 6_001, address(pool));
         _fundAndApprove(loan, LP2, 5_001, address(pool));
         _fundAndApprove(loan, LP3, 5_001, address(pool));
@@ -179,19 +155,10 @@ contract P1AccountingTest is Test {
 
     function test_threeLpNonDivisibleRepaymentConservesEveryToken() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-
-        _fundAndApprove(loan, LP1, 6_001, address(pool));
-        _fundAndApprove(loan, LP2, 5_001, address(pool));
-        _fundAndApprove(loan, LP3, 5_001, address(pool));
-        vm.prank(LP1);
-        pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
-        vm.prank(LP2);
-        pool.addLiquidity(LP2, 5_001, block.timestamp, 0);
-        vm.prank(LP3);
-        pool.addLiquidity(LP3, 5_001, block.timestamp, 0);
+        _seedThreeLps(pool, loan);
 
         _fundAndApprove(collateral, BORROWER, 10_000, address(pool));
         vm.warp(block.timestamp + 1);
@@ -222,8 +189,8 @@ contract P1AccountingTest is Test {
 
     function test_threeLpNonDivisibleDefaultConservesCollateralAndLoanTracker() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _seedThreeLps(pool, loan);
 
@@ -266,8 +233,8 @@ contract P1AccountingTest is Test {
 
     function test_claimBatchRejectsSparseDuplicateUnsettledAndIsIdempotent() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _fundAndApprove(loan, LP1, 100_001, address(pool));
         vm.prank(LP1);
@@ -327,8 +294,8 @@ contract P1AccountingTest is Test {
         assertEq(loan.balanceOf(LP1), afterClaim, "idempotent claim must not transfer twice");
 
         // An unsettled loan cannot advance the cursor or claimed-share ledger.
-        P1Token secondLoan = new P1Token("P1 second loan", "P1S");
-        P1CollateralToken secondCollateral = new P1CollateralToken();
+        TestToken secondLoan = new TestToken("P1 second loan", "P1S");
+        ZeroDecimalTestToken secondCollateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool secondPool = _pool(secondLoan, secondCollateral);
         _fundAndApprove(secondLoan, LP1, 10_001, address(secondPool));
         vm.prank(LP1);
@@ -345,8 +312,8 @@ contract P1AccountingTest is Test {
 
     function test_zeroShareIntervalsNormalizeAndReinitialize() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _fundAndApprove(loan, LP1, 30_000, address(pool));
         _fundAndApprove(loan, LP2, 30_000, address(pool));
@@ -403,8 +370,8 @@ contract P1AccountingTest is Test {
 
     function test_tinyReinvestClaimPaysDirectlyAndDoesNotInflateTracker() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _fundAndApprove(loan, LP1, 100_001, address(pool));
         _fundAndApprove(loan, LP2, 150, address(pool));
@@ -439,8 +406,8 @@ contract P1AccountingTest is Test {
 
     function test_removeLiquidityUsesFullPrecisionForLargeLiquidity() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _fundAndApprove(loan, LP1, 6_001, address(pool));
         vm.prank(LP1);
@@ -471,8 +438,8 @@ contract P1AccountingTest is Test {
 
     function test_removeLiquidityDoesNotBurnSharesForZeroPayout() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _fundAndApprove(loan, LP1, 6_001, address(pool));
         vm.prank(LP1);
@@ -491,8 +458,8 @@ contract P1AccountingTest is Test {
 
     function test_rewardTrackerAdditionSaturatesWithoutBlockingAdd() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _fundAndApprove(loan, LP1, 12_002, address(pool));
         vm.prank(LP1);
@@ -512,8 +479,8 @@ contract P1AccountingTest is Test {
 
     function test_extremeRewardRequestCannotBlockExit() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithControllerAndCoefficient(
             loan,
@@ -538,8 +505,8 @@ contract P1AccountingTest is Test {
 
     function test_pauseMatrixBlocksAddsAndReinvestClaimsOnly() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
         _seedTwoLps(pool, loan);
@@ -587,8 +554,8 @@ contract P1AccountingTest is Test {
 
     function test_dewhitelistedPoolBlocksNewExposureButSettlementsAndExitsRemainLive() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
         EmergencyWithdrawal emergency = new EmergencyWithdrawal();
@@ -640,15 +607,15 @@ contract P1AccountingTest is Test {
 
     function test_pendingRevenueRetriesWithoutInvisiblePoolAssets() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
         _fundAndApprove(loan, LP1, 15_001, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
 
-        controller.setRevenueMode(true, false);
+        controller.setFailRevenue(true);
         vm.warp(block.timestamp + 121);
         (, , , uint256[] memory shares, ) = pool.getLpInfo(LP1);
         vm.prank(LP1);
@@ -661,7 +628,7 @@ contract P1AccountingTest is Test {
         assertEq(loan.balanceOf(address(pool)), 10_001 + pending);
         assertEq(loan.allowance(address(pool), address(controller)), 0);
 
-        controller.setRevenueMode(false, false);
+        controller.setFailRevenue(false);
         vm.prank(LP2);
         // Permissionless retry does not depend on the original fee payer.
         pool.flushPendingRevenue(IERC20(address(loan)), type(uint256).max);
@@ -674,7 +641,7 @@ contract P1AccountingTest is Test {
     function test_revenueApprovalFailureCannotBlockPrincipalOperation() public {
         vm.warp(1_000_000);
         P1ApprovalToken loan = new P1ApprovalToken();
-        P1CollateralToken collateral = new P1CollateralToken();
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
         _fundAndApprove(loan, LP1, 15_001, address(pool));
@@ -701,8 +668,8 @@ contract P1AccountingTest is Test {
 
     function test_partialRevenueFlushTracksActualTransferAndCanRecover() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
         _fundAndApprove(loan, LP1, 15_001, address(pool));
@@ -733,8 +700,8 @@ contract P1AccountingTest is Test {
 
     function test_delegatedRepayCannotRedirectCollateral() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _seedTwoLps(pool, loan);
         _fundAndApprove(collateral, BORROWER, 10_000, address(pool));
@@ -760,8 +727,8 @@ contract P1AccountingTest is Test {
 
     function test_repayAtExpiryIsAllowedButDefaultClaimNeedsStrictlyAfter() public {
         vm.warp(1_000_000);
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _seedTwoLps(pool, loan);
         _fundAndApprove(collateral, BORROWER, 20_000, address(pool));
@@ -777,8 +744,8 @@ contract P1AccountingTest is Test {
         (, , , , , bool repaid) = pool.loanIdxToLoanInfo(1);
         assertTrue(repaid, "repayment at exact expiry must remain valid");
 
-        P1Token secondLoan = new P1Token("P1 second loan", "P1S");
-        P1CollateralToken secondCollateral = new P1CollateralToken();
+        TestToken secondLoan = new TestToken("P1 second loan", "P1S");
+        ZeroDecimalTestToken secondCollateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool secondPool = _pool(secondLoan, secondCollateral);
         _seedTwoLps(secondPool, secondLoan);
         _fundAndApprove(secondCollateral, BORROWER, 10_000, address(secondPool));
@@ -797,16 +764,16 @@ contract P1AccountingTest is Test {
     }
 
     function test_timestampCeilingKeepsExistingExitLiveAndRejectsNewAdds() public {
-        P1Token loan = new P1Token("P1 loan", "P1L");
-        P1CollateralToken collateral = new P1CollateralToken();
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _fundAndApprove(loan, LP1, 20_000, address(pool));
 
         // Deploy both pools while their configured tenor can still fit in the
         // uint32 expiry domain. The boundary below exercises liquidity-time
         // checks on an existing pool, not the constructor's tenor preflight.
-        BasePool secondPool = _pool(new P1Token("P1 loan 2", "P1L2"), new P1CollateralToken());
-        P1Token secondLoan = P1Token(address(_loanToken(secondPool)));
+        TestToken secondLoan = new TestToken("P1 loan 2", "P1L2");
+        BasePool secondPool = _pool(secondLoan, new ZeroDecimalTestToken("P1 collateral", "P1C"));
         _fundAndApprove(secondLoan, LP2, 6_001, address(secondPool));
 
         vm.warp(type(uint32).max - 120);
@@ -833,11 +800,7 @@ contract P1AccountingTest is Test {
         pool.removeLiquidity(LP1, 1_200);
     }
 
-    function _loanToken(BasePool pool) internal view returns (IERC20 token) {
-        (token, , , , , , , , ) = pool.getPoolInfo();
-    }
-
-    function _seedTwoLps(BasePool pool, P1Token loan) internal {
+    function _seedTwoLps(BasePool pool, TestToken loan) internal {
         _fundAndApprove(loan, LP1, 6_001, address(pool));
         _fundAndApprove(loan, LP2, 6_001, address(pool));
         vm.prank(LP1);
