@@ -2,6 +2,8 @@ name: Legacy reconciliation
 
 on:
   schedule:
+    # Not every one of these starts: GitHub delays or drops scheduled runs. In
+    # December 2026 two runs were 9 hours apart on average (#44).
     - cron: "17 * * * *"
   workflow_dispatch:
 

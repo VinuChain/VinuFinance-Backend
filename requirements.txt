@@ -1,5 +1,6 @@
-# Match the Python toolchain used by the Slither CI action. Exact pins keep
-# local static-analysis runs reproducible on Python 3.10+ (including 3.12).
+# For local Slither runs on Python 3.10+; nothing in CI installs this file.
+# slither-analyzer is the version that ci.yml pins. CI does not pin the others, so
+# it can use newer ones. The pins only make local installs repeatable.
 crytic-compile==0.3.11
 graphviz==0.21
 prettytable==3.17.0
