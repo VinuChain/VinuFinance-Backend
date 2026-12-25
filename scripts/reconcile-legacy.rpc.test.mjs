@@ -404,23 +404,52 @@ test("what a pool without shares sends to the Controller is known revenue", asyn
   const topic = (address) => `0x${address.slice(2).toLowerCase().padStart(64, "0")}`;
   const transfer = (from, to, value, address = token) => ({ address, topics: [keccak256(Buffer.from("Transfer(address,address,uint256)")), topic(from), topic(to)], data: `0x${value.toString(16).padStart(64, "0")}` });
   const explorer = editedExplorer((items, url) => (url.includes(pool.address) ? [...items, { ...items[0], hash: ADD_TX, raw_input: "0x61f04871", block_number: HEAD - 1, to: { hash: pool.address } }] : items));
-  // The Controller holds 9 more than its known deposits.
-  const run = (logs) => reconcile(t, { explorer, intercept: (_index, { method, params }) => {
+  const LEFT = BigInt(pool.config.minLiquidity);
+  // The Controller holds this much more than its known deposit of 5.
+  const run = (logs, extra = LEFT) => reconcile(t, { explorer, intercept: (_index, { method, params }) => {
     if (method === "eth_getTransactionReceipt" && params[0] === ADD_TX) return ok({ transactionHash: ADD_TX, blockNumber: hex(HEAD - 1), status: "0x1", logs });
-    if (method === "eth_call" && params[0].data === `${selectorOf("currentRevenue(address)")}${topic(token).slice(2)}`) return ok(topic("0x0e"));
+    if (method === "eth_call" && params[0].data === `${selectorOf("currentRevenue(address)")}${topic(token).slice(2)}`) return ok(topic(hex(5n + extra)));
     return undefined;
   } });
-  const known = await run([transfer(OWNER, pool.address, 500), transfer(pool.address, controller.address, 9)]);
+  const known = await run([transfer(OWNER, pool.address, 500), transfer(pool.address, controller.address, LEFT)]);
   assert.equal(known.code, 2, known.stderr[0]);
-  assert.deepEqual([known.report.analytics.fees.byToken.wvc.poolRemainders, known.report.analytics.fees.byToken.wvc.unattributedRevenue], ["9", "0"]);
+  assert.deepEqual([known.report.analytics.fees.byToken.wvc.poolRemainders, known.report.analytics.fees.byToken.wvc.unattributedRevenue], [String(LEFT), "0"]);
   const receipts = known.requests.filter((request) => request.method === "eth_getTransactionReceipt").map((request) => request.params[0]);
   const wvcPools = manifest.pools.filter((item) => item.loanToken === "wvc").map((item) => item.creationTxHash);
   assert.deepEqual(receipts.filter((hash) => manifest.pools.some((item) => item.creationTxHash === hash)).sort(), [...new Set(wvcPools)].sort(), "only pools that lend the token are read");
-  for (const logs of [[], [transfer(pool.address, controller.address, 8)], [transfer(pool.address, controller.address, 10)], [transfer(pool.address, OWNER, 9)], [transfer(OWNER, controller.address, 9)], [transfer(pool.address, controller.address, 9, manifest.tokens.vinu.address)]]) {
+  for (const logs of [[], [transfer(pool.address, OWNER, LEFT)], [transfer(OWNER, controller.address, LEFT)], [transfer(pool.address, controller.address, LEFT, manifest.tokens.vinu.address)]]) {
     const unknown = await run(logs);
     assert.equal(unknown.code, 1);
-    assert.match(errorCodes(unknown)[0], /^ANALYTICS_REVENUE_(UNATTRIBUTED|NEGATIVE_RESIDUAL)$/);
+    assert.deepEqual(errorCodes(unknown), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
   }
+  // Another amount from a pool is not a remainder, even when the sums would match.
+  for (const amount of [9n, LEFT - 1n, LEFT + 1n, 2n * LEFT]) {
+    const other = await run([transfer(pool.address, controller.address, amount)], amount);
+    assert.equal(other.code, 1);
+    assert.deepEqual(errorCodes(other), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
+  }
+});
+
+test("revenue in a token outside the manifest is read from the Controller", async (t) => {
+  virtualTime(t);
+  const token = `0x${"e7".repeat(20)}`;
+  const OTHER_TX = `0x${"d7".repeat(32)}`;
+  const word = (value) => BigInt(value).toString(16).padStart(64, "0");
+  const listed = editedExplorer((items, url) => (url.includes(controller.address) ? [...items, { ...items[0], hash: OTHER_TX, raw_input: `${selectorOf("depositRevenue(address,uint256)")}${word(token)}${word(3)}` }] : items));
+  const run = (revenue) => reconcile(t, {
+    explorer: (url) => (url.includes(OTHER_TX) ? status(503) : listed(url)),
+    intercept: (_index, { method, params }) => {
+      if (method === "trace_transaction" && params[0] === OTHER_TX) return ok([{ type: "call", action: { from: OWNER, to: token, input: `${selectorOf("transferFrom(address,address,uint256)")}${word(OWNER)}${word(controller.address)}${word(3)}` } }]);
+      if (method === "eth_call" && params[0].data === `${selectorOf("currentRevenue(address)")}${word(token)}`) return ok(`0x${word(revenue)}`);
+      return undefined;
+    },
+  });
+  const complete = await run(3);
+  assert.equal(complete.code, 2, complete.stderr[0]);
+  const fees = Object.values(complete.report.analytics.fees.byToken).find((item) => same(item.tokenAddress, token));
+  assert.deepEqual([fees.directRevenue, fees.currentRevenue, fees.grossRevenue, fees.unattributedRevenue], ["3", "3", "3", "0"]);
+  assert.deepEqual(errorCodes(await run(4)), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
+  assert.deepEqual(errorCodes(await run(2)), ["ANALYTICS_REVENUE_NEGATIVE_RESIDUAL", "ANALYTICS_UNAVAILABLE"]);
 });
 
 test("a head run without Explorer data fails with the reason, and a --block run does not", async (t) => {

@@ -85,8 +85,8 @@ successful transaction that the Explorer still lists as unfinished.
 A head run is also an error when the Explorer lists no transactions for an address,
 when the borrow transactions of a pool do not match its loans, or when the
 Controller holds revenue without a known source. Known sources are borrow fees,
-direct deposits, and what a pool without shares had left when liquidity was added
-again.
+direct deposits, and the minimum liquidity that a pool without shares sends when
+liquidity is added again.
 
 Two limits remain:
 
@@ -97,7 +97,9 @@ Two limits remain:
   and a `rewardSupply` marked as derived relies on those lists.
 - The Explorer lists a transaction only under the address it was sent to. A borrow
   or a direct deposit through another contract therefore gives an error on every
-  run, although nothing is wrong on chain. The finding names the pool or the token.
+  run, although nothing is wrong on chain. The same goes for liquidity added, or a
+  claim reinvested, through another contract in a pool without shares. The finding
+  names the pool or the token.
 
 **Output on stderr.** Each error finding has its own line, with the expected and
 the actual value. Every run, successful or not, also prints one line with the

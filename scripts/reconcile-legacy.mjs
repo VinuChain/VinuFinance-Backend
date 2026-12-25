@@ -1487,7 +1487,8 @@ async function settleTransactions(rpc, transactions, retrievalBlock, budget) {
 }
 
 // When liquidity is added to a pool without shares, the pool sends what was left in
-// it to the Controller as revenue. Its receipt is the only record of that.
+// it to the Controller as revenue: exactly its minimum liquidity. Its receipt is the
+// only record of that. Any other amount from a pool has no known reason.
 async function readPoolRemainders(rpc, manifest, inventories, token, budget) {
   const controller = manifest.contracts.controller.address;
   let total = 0n;
@@ -1497,7 +1498,8 @@ async function readPoolRemainders(rpc, manifest, inventories, token, budget) {
       const receipt = await readReceipt(rpc, item.hash, budget);
       for (const log of receiptLogsFor(receipt, token, TRANSFER_TOPIC)) {
         const { from, to, value } = TRANSFER_INTERFACE.parseLog(log).args;
-        if (sameAddress(from, pool.address) && sameAddress(to, controller)) total += BigInt(value.toString());
+        const remainder = BigInt(value.toString());
+        if (sameAddress(from, pool.address) && sameAddress(to, controller) && remainder === BigInt(pool.config.minLiquidity)) total += remainder;
       }
     }
   }
@@ -1644,7 +1646,8 @@ async function readAnalytics(rpc, explorer, manifest, block, callTag, poolReport
     const controllerTransfers = controllerFeeTransfersByToken.get(address) ?? 0n;
     const directRevenue = directRevenueByToken.get(address) ?? 0n;
     const snapshots = snapshotCollectedByToken.get(address) ?? 0n;
-    const currentRevenue = BigInt(controllerState.revenue[key]?.currentRevenue ?? "0");
+    // Anyone can deposit any token, also one that is not in the manifest.
+    const currentRevenue = BigInt(controllerState.revenue[key]?.currentRevenue ?? await readUint(rpc, manifest.contracts.controller.address, "currentRevenue(address)", [{ type: "address", value: address }], callTag));
     const grossRevenue = snapshots + currentRevenue;
     const poolRemainders = grossRevenue > borrowFees + directRevenue ? await readPoolRemainders(rpc, manifest, inventories, address, budget) : 0n;
     const knownRevenue = borrowFees + directRevenue + poolRemainders;
