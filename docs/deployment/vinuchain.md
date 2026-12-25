@@ -181,9 +181,8 @@ all values are raw loan-token units where applicable.
 ## Production Deploy Runbook
 
 The canonical production deploy uses **`scripts/deploy.prod.ts`** (env-driven, no
-mocks, no hardcoded escrow). The legacy `scripts/deploy.ts` is a LOCAL DEMO only
-(it deploys MockERC20 tokens and runs an inline smoke test) — do not use it for
-mainnet.
+mocks, no hardcoded escrow). To try the same deployment locally with mock tokens,
+run `yarn test:deployment`.
 
 ### Prerequisites
 

@@ -100,28 +100,26 @@ if (!Number.isInteger(totalDependencies) || totalDependencies <= 0) {
   process.exit(1);
 }
 
-const critical = advisories.filter((advisory) => advisory.severity === "critical");
-const high = advisories.filter((advisory) => advisory.severity === "high");
-const lower = advisories.filter((advisory) => !["critical", "high"].includes(advisory.severity));
-const unapprovedHigh = [];
-
-for (const advisory of high) {
-  const paths = advisoryPaths(advisory);
-  if (paths.length === 0) {
-    unapprovedHigh.push({ module: advisory.module_name, patched: advisory.patched_versions, paths: [], reason: "advisory has no dependency path to review" });
-    continue;
-  }
-  for (const findingPath of paths) {
-    unapprovedHigh.push({ module: advisory.module_name, patched: advisory.patched_versions, path: findingPath });
-  }
+function blockingFindings(severity) {
+  return advisories
+    .filter((advisory) => advisory.severity === severity)
+    .map((advisory) => ({
+      module: advisory.module_name,
+      patched: advisory.patched_versions,
+      paths: advisoryPaths(advisory),
+    }));
 }
+
+const critical = blockingFindings("critical");
+const high = blockingFindings("high");
+const lower = advisories.filter((advisory) => !["critical", "high"].includes(advisory.severity));
 
 const result = {
   pass:
     vulnerabilities.critical === 0 &&
     vulnerabilities.high === 0 &&
     critical.length === 0 &&
-    unapprovedHigh.length === 0,
+    high.length === 0,
   scope,
   policy: {
     critical: "zero allowed",
@@ -129,9 +127,8 @@ const result = {
     lowerSeverities: "reported, not suppressed",
   },
   summary: summaryRecord.data,
-  approvedHigh: [],
-  critical: critical.map((advisory) => ({ module: advisory.module_name, patched: advisory.patched_versions })),
-  unapprovedHigh,
+  critical,
+  high,
   lowerSeverity: lowerSeverityFindings(lower),
 };
 

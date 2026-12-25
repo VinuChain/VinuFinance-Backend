@@ -1,8 +1,7 @@
 /**
  * Production deploy script for VinuFinance-Backend on VinuChain mainnet.
  *
- * Unlike scripts/deploy.ts (a DEMO that deploys MockERC20 tokens, funds test
- * signers, and runs an inline borrow/repay smoke test), this script:
+ * This script:
  *   - reads ALL token/governance addresses and the deployer key from env vars
  *     (no mocks, no hardcoded escrow),
  *   - validates every address and parameter and aborts on anything missing,
