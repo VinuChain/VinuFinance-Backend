@@ -1,6 +1,7 @@
 # For local Slither runs on Python 3.10+; nothing in CI installs this file.
 # slither-analyzer is the version that ci.yml pins. CI does not pin the others, so
-# it can use newer ones. The pins only make local installs repeatable.
+# it can use other versions. The pins fix only these five packages for local
+# installs, not the other packages that Slither needs.
 crytic-compile==0.3.11
 graphviz==0.21
 prettytable==3.17.0
