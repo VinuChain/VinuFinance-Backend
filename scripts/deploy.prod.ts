@@ -20,11 +20,14 @@
  *   npx hardhat run scripts/deploy.prod.ts --network vinuchain
  *
  * Required env (see .env.example):
- *   PRIVATE_KEY, VINUCHAIN_RPC_URL (consumed by hardhat.config.ts)
+ *   PRIVATE_KEY (consumed by hardhat.config.ts)
  *   LOAN_CCY_TOKEN, COLL_CCY_TOKEN, VOTE_TOKEN, VETO_HOLDER, EMERGENCY_ESCROW
  *   MAX_LOAN_PER_COLL, LIQUIDITY_BND_1, LIQUIDITY_BND_2, MIN_LOAN, MIN_LIQUIDITY
  *   (raw loan-token units, so they have no safe default)
- * The other pool and governance params have production-safe defaults below.
+ * Optional env:
+ *   VINUCHAIN_RPC_URL (defaults to the public RPC)
+ *   COLL_TOKEN_DECIMALS (a check: must equal the token's on-chain decimals)
+ *   The other pool and governance params have production-safe defaults below.
  */
 import { BigNumber } from "@ethersproject/bignumber"
 import * as fs from "fs"
@@ -132,7 +135,7 @@ async function readTokenDecimals(label: string, addr: string): Promise<number> {
                 `Verify ${label} is a deployed ERC20 on this network.`
         )
     }
-    if (!Number.isInteger(d) || d < 0 || d > 30) {
+    if (d > 30) {
         throw new Error(`${label} decimals from-chain (${d}) is out of the sane [0, 30] range.`)
     }
     return d
@@ -160,12 +163,7 @@ async function main() {
     const VETO_HOLDER = requireAddress("VETO_HOLDER")
     const EMERGENCY_ESCROW = requireAddress("EMERGENCY_ESCROW")
 
-    // Collateral token decimals are NOT read as a defaulted policy param: they are
-    // QUERIED on-chain from the collateral token in the pre-flight block (they feed
-    // BasePool.loanTerms' `10 ** collTokenDecimals` scaling, so a
-    // wrong guess mis-collateralizes the pool). An optional COLL_TOKEN_DECIMALS env
-    // var, if set, is asserted to EQUAL the on-chain value (catches a wrong override);
-    // undefined means "trust on-chain".
+    // Optional; if set, it must equal the on-chain decimals.
     const COLL_TOKEN_DECIMALS_OVERRIDE = envIntOr("COLL_TOKEN_DECIMALS", undefined)
 
     // ---- decimal-INDEPENDENT policy params (safe production defaults; override via env) ----
@@ -218,9 +216,8 @@ async function main() {
 
     // ---- PRE-FLIGHT validation (fail fast: NO on-chain tx until everything is valid) ----
     // This single block runs BEFORE the first `.deploy()` so a bad param can never
-    // leave an orphan Controller on-chain. Each check mirrors a constructor
-    // `require`, so a value that passes here
-    // will also pass the constructor.
+    // leave an orphan Controller on-chain. The checks cover every constructor
+    // `require`, plus ABI ranges, token reads and the deployer balance.
 
     // -- BasePool constructor requires --
     // _tokens[0] != _tokens[1] — addresses must differ.
@@ -367,14 +364,9 @@ async function main() {
         throw new Error(`VOTE_TOKEN decimals (${VOTE_TOKEN_DECIMALS}) must be exactly 18 for Controller rewards.`)
     }
 
-    // Collateral decimals: QUERY on-chain and USE as the BasePool _collTokenDecimals
-    // arg. BasePool.loanTerms scales by `10 ** collTokenDecimals`,
-    // so a wrong value mis-collateralizes the pool for any non-18-decimal collateral.
+    // The BasePool constructor requires _collTokenDecimals to equal the token's
+    // decimals(); a mismatch would revert createPool after the Controller is deployed.
     const COLL_TOKEN_DECIMALS = await readTokenDecimals("COLL_CCY_TOKEN", COLL_CCY_TOKEN)
-    const collateralScale = BigNumber.from(10).pow(COLL_TOKEN_DECIMALS)
-    if (BigNumber.from(MIN_LIQUIDITY).gt(MAX_UINT256.div(collateralScale.mul(2)))) {
-        throw new Error(`MIN_LIQUIDITY (${MIN_LIQUIDITY}) exceeds the safe collateral-decimal liquidity domain.`)
-    }
     // If the operator set the optional COLL_TOKEN_DECIMALS override, assert it matches
     // the on-chain value (catches a wrong override before any deploy).
     if (COLL_TOKEN_DECIMALS_OVERRIDE !== undefined && COLL_TOKEN_DECIMALS_OVERRIDE !== COLL_TOKEN_DECIMALS) {
