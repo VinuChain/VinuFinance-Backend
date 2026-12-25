@@ -6,15 +6,8 @@ import {Controller} from "../../contracts/Controller.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-
-contract RevenueP1Token is ERC20 {
-    constructor(string memory name_, string memory symbol_) ERC20(name_, symbol_) {}
-
-    function mintTo(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
-}
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {TestToken} from "./mocks/TestTokens.sol";
 
 contract SpoofPool is IPausable {
     IController public poolController;
@@ -33,7 +26,7 @@ contract P1ControllerAccountingTest is Test {
     address constant BOB = address(0xB0B);
     address constant CAROL = address(0xC0FFEE);
 
-    function _newController(RevenueP1Token vote) internal returns (Controller controller) {
+    function _newController(TestToken vote) internal returns (Controller controller) {
         controller = new Controller(
             IERC20(address(vote)),
             5000,
@@ -46,7 +39,7 @@ contract P1ControllerAccountingTest is Test {
         );
     }
 
-    function _newPool(RevenueP1Token loan, RevenueP1Token collateral, Controller controller)
+    function _newPool(TestToken loan, TestToken collateral, Controller controller)
         internal
         returns (BasePool pool)
     {
@@ -58,8 +51,8 @@ contract P1ControllerAccountingTest is Test {
     }
 
     function _poolConstructorArgs(
-        RevenueP1Token loan,
-        RevenueP1Token collateral,
+        TestToken loan,
+        TestToken collateral,
         Controller controller
     ) internal pure returns (bytes memory) {
         IERC20[] memory tokens = new IERC20[](2);
@@ -86,7 +79,7 @@ contract P1ControllerAccountingTest is Test {
         );
     }
 
-    function _voteFor(Controller controller, RevenueP1Token vote, IPausable target, uint256 amount) internal {
+    function _voteFor(Controller controller, TestToken vote, IPausable target, uint256 amount) internal {
         vote.mintTo(ALICE, amount);
         vm.startPrank(ALICE);
         vote.approve(address(controller), type(uint256).max);
@@ -97,8 +90,8 @@ contract P1ControllerAccountingTest is Test {
 
     function test_revenueSnapshotCumulativeFloorConservesDustAcrossVoters() public {
         vm.warp(1_000_000);
-        RevenueP1Token vote = new RevenueP1Token("Vote", "VOTE");
-        RevenueP1Token revenue = new RevenueP1Token("Revenue", "REV");
+        TestToken vote = new TestToken("Vote", "VOTE");
+        TestToken revenue = new TestToken("Revenue", "REV");
         Controller controller = _newController(vote);
 
         address[3] memory voters = [ALICE, BOB, CAROL];
@@ -133,8 +126,8 @@ contract P1ControllerAccountingTest is Test {
 
     function test_claimMultiplePreflightIsAtomicAndCapped() public {
         vm.warp(1_000_000);
-        RevenueP1Token vote = new RevenueP1Token("Vote", "VOTE");
-        RevenueP1Token revenue = new RevenueP1Token("Revenue", "REV");
+        TestToken vote = new TestToken("Vote", "VOTE");
+        TestToken revenue = new TestToken("Revenue", "REV");
         Controller controller = _newController(vote);
         vote.mintTo(ALICE, 1);
         revenue.mintTo(address(this), 20);
@@ -165,9 +158,9 @@ contract P1ControllerAccountingTest is Test {
 
     function test_whitelistRequiresActualBoundBasePool() public {
         vm.warp(1_000_000);
-        RevenueP1Token vote = new RevenueP1Token("Vote", "VOTE");
-        RevenueP1Token loan = new RevenueP1Token("Loan", "LOAN");
-        RevenueP1Token collateral = new RevenueP1Token("Collateral", "COLL");
+        TestToken vote = new TestToken("Vote", "VOTE");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        TestToken collateral = new TestToken("Collateral", "COLL");
         Controller controller = _newController(vote);
         BasePool pool = _newPool(loan, collateral, controller);
 
@@ -177,7 +170,7 @@ contract P1ControllerAccountingTest is Test {
         controller.setVetoHolderApproval(0, true);
         assertTrue(controller.poolWhitelisted(address(pool)));
 
-        Controller otherController = _newController(new RevenueP1Token("Other", "OTHER"));
+        Controller otherController = _newController(new TestToken("Other", "OTHER"));
         SpoofPool spoof = new SpoofPool(otherController);
         _voteFor(controller, vote, IPausable(address(spoof)), 100);
         vm.prank(ALICE);
@@ -194,15 +187,15 @@ contract P1ControllerAccountingTest is Test {
     }
 
     function test_factoryRejectsNonCanonicalCodeAndWrongController() public {
-        RevenueP1Token vote = new RevenueP1Token("Vote", "VOTE");
-        RevenueP1Token loan = new RevenueP1Token("Loan", "LOAN");
-        RevenueP1Token collateral = new RevenueP1Token("Collateral", "COLL");
+        TestToken vote = new TestToken("Vote", "VOTE");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        TestToken collateral = new TestToken("Collateral", "COLL");
         Controller controller = _newController(vote);
 
         vm.expectRevert(bytes("Invalid pool creation code."));
         controller.createPool(hex"00", bytes(""));
 
-        Controller otherController = _newController(new RevenueP1Token("Other", "OTHER"));
+        Controller otherController = _newController(new TestToken("Other", "OTHER"));
         vm.expectRevert(bytes("Invalid pool controller."));
         controller.createPool(
             type(BasePool).creationCode,
@@ -212,9 +205,9 @@ contract P1ControllerAccountingTest is Test {
 
     function test_whitelistRejectsSameRuntimeWithPreloadedControllerStorage() public {
         vm.warp(1_000_000);
-        RevenueP1Token vote = new RevenueP1Token("Vote", "VOTE");
-        RevenueP1Token loan = new RevenueP1Token("Loan", "LOAN");
-        RevenueP1Token collateral = new RevenueP1Token("Collateral", "COLL");
+        TestToken vote = new TestToken("Vote", "VOTE");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        TestToken collateral = new TestToken("Collateral", "COLL");
         Controller controller = _newController(vote);
         BasePool pool = _newPool(loan, collateral, controller);
 
@@ -238,9 +231,9 @@ contract P1ControllerAccountingTest is Test {
 
     function test_vetoApprovalEpochInvalidatesAtoBtoAAndZeroRemainsLive() public {
         vm.warp(1_000_000);
-        RevenueP1Token vote = new RevenueP1Token("Vote", "VOTE");
-        RevenueP1Token loan = new RevenueP1Token("Loan", "LOAN");
-        RevenueP1Token collateral = new RevenueP1Token("Collateral", "COLL");
+        TestToken vote = new TestToken("Vote", "VOTE");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        TestToken collateral = new TestToken("Collateral", "COLL");
         Controller controller = _newController(vote);
         BasePool pool = _newPool(loan, collateral, controller);
 
@@ -287,9 +280,9 @@ contract P1ControllerAccountingTest is Test {
 
     function test_rewardDebtReportsPartialCreditAndCanRetryAfterFunding() public {
         vm.warp(1_000_000);
-        RevenueP1Token vote = new RevenueP1Token("Vote", "VOTE");
-        RevenueP1Token loan = new RevenueP1Token("Loan", "LOAN");
-        RevenueP1Token collateral = new RevenueP1Token("Collateral", "COLL");
+        TestToken vote = new TestToken("Vote", "VOTE");
+        TestToken loan = new TestToken("Loan", "LOAN");
+        TestToken collateral = new TestToken("Collateral", "COLL");
         Controller controller = _newController(vote);
         BasePool pool = _newPool(loan, collateral, controller);
 

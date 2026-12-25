@@ -3,14 +3,12 @@ pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
-import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /**
  * @title RewardInvariantHandler
  * @notice Stateful fuzz handler for the S1 reward non-underflow invariant
- *         (audit report 05-VinuFinance-Backend.md, finding S1).
+ *         (finding S1 in SECURITY_FINDINGS.md).
  *
  * The handler drives a single live BasePool through randomized sequences of
  * addLiquidity / removeLiquidity / borrow / repay / claim / reinvest / time
@@ -18,30 +16,23 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  * reward coefficient so the reward bookkeeping is fully live.
  *
  * The invariant under scrutiny: the two reward decrements
- *   - removeLiquidity: lastTrackedLiquidity[a] - liquidityRemoved        (BasePool.sol:252)
- *   - claim:           lastTrackedLiquidity[a] - claimInfo.loanAmount     (BasePool.sol:437)
- * must never underflow (Solidity 0.8 checked subtraction would revert and trap
- * the LP's position).
+ *   - removeLiquidity: lastTrackedLiquidity[a] - liquidityRemoved
+ *   - claim:           lastTrackedLiquidity[a] - claimInfo.loanAmount
+ * must never revert, because that would trap the LP's position. Both saturate at 0.
  *
- * Detection strategy (belt-and-suspenders):
- *  1. Every removeLiquidity/claim is invoked through this handler. If the call
- *     reverts with an arithmetic Panic(0x11), we record it and the exact inputs.
- *  2. To distinguish a reward underflow from any *other* arithmetic panic in
- *     those functions, the handler reads lastTrackedLiquidity[a] and recomputes
- *     the decrement BEFORE the call; if decrement > tracked, the violating path
- *     is flagged directly via `rewardUnderflowSeen`.
+ * Detection:
+ *  1. Every removeLiquidity/claim goes through this handler, which records an
+ *     arithmetic Panic(0x11).
+ *  2. Before removeLiquidity, the handler recomputes the decrement and compares it
+ *     with lastTrackedLiquidity[a], so a panic can be attributed to the reward site.
  */
 contract RewardInvariantHandler is Test {
     BasePool public pool;
-    MockRewardController public controller;
-    IERC20 public loanCcy;
-    IERC20 public collCcy;
 
     address[] public lps;
     address[] public borrowers;
 
     uint256 public constant MIN_LIQUIDITY = 5000;
-    uint256 public constant LOAN_TENOR = 86400;
 
     // Tracks loan indices that exist (1-based, like the pool).
     uint256 public nextLoanIdxSeen = 1;
@@ -49,31 +40,14 @@ contract RewardInvariantHandler is Test {
     // --- ghost / detection state ---
     // Human-readable context of the most recent S1-relevant event.
     string public rewardUnderflowContext;
-    // Per-site flags so each S1 decrement (removeLiquidity:252, claim:437) can be
-    // guarded independently.
-    // *PreconditionSeen: the arithmetic condition for an underflow was true before
-    //   the call (used by the deterministic characterization/replay tests). NOTE:
-    //   this is exactly the condition a saturating fix is meant to TOLERATE, so it
-    //   must NOT be the basis of a guard that should pass post-fix.
-    // *ActualRevertSeen: the call ACTUALLY reverted with arithmetic Panic(0x11) at
-    //   the reward site (line 245 proven safe first). This is what a real guard
-    //   asserts against: a saturating fix flips it to false.
-    bool public removeUnderflowPreconditionSeen; // BasePool.sol:252 precondition
-    bool public removeActualRevertSeen; // BasePool.sol:252 real revert
-    bool public claimUnderflowSeen; // BasePool.sol:437 real revert
-    // Separately tracks the inherited-core line-245 underflow
-    // (totalLiquidity < minLiquidity on partial removal) for visibility; this is
-    // a pre-existing MYSO-core property, intentionally NOT folded into S1.
-    bool public coreLine245UnderflowSeen;
-    // counters for coverage visibility
-    uint256 public callsAdd;
-    uint256 public callsRemove;
-    uint256 public callsBorrow;
-    uint256 public callsRepay;
-    uint256 public callsClaim;
-    uint256 public callsWarp;
+    // The arithmetic condition for an underflow was true before removeLiquidity.
+    // The saturating subtraction tolerates this, so it must NOT be the basis of a guard.
+    bool public removeUnderflowPreconditionSeen;
+    // The call really reverted with an arithmetic Panic(0x11) at the reward site.
+    // This is what the guards assert against.
+    bool public removeActualRevertSeen;
+    bool public claimUnderflowSeen;
     uint256 public successfulRemoves;
-    uint256 public successfulClaims;
 
     // cumulative reward funding for conservation checks
     uint256 public initialRewardSupply;
@@ -88,15 +62,10 @@ contract RewardInvariantHandler is Test {
     constructor(
         BasePool _pool,
         MockRewardController _controller,
-        IERC20 _loanCcy,
-        IERC20 _collCcy,
         address[] memory _lps,
         address[] memory _borrowers
     ) {
         pool = _pool;
-        controller = _controller;
-        loanCcy = _loanCcy;
-        collCcy = _collCcy;
         lps = _lps;
         borrowers = _borrowers;
         initialRewardSupply = _controller.rewardSupply();
@@ -112,7 +81,6 @@ contract RewardInvariantHandler is Test {
 
     // Advance time by a bounded amount, keeping block.timestamp within uint32.
     function warp(uint256 secondsToAdvance) external {
-        callsWarp++;
         secondsToAdvance = bound(secondsToAdvance, 1, 200000);
         uint256 newTs = block.timestamp + secondsToAdvance;
         // Keep within uint32 to satisfy the pool's uint32(block.timestamp) asserts.
@@ -123,12 +91,10 @@ contract RewardInvariantHandler is Test {
     }
 
     function addLiquidity(uint256 lpSeed, uint128 amount) external {
-        callsAdd++;
         address lp = _lp(lpSeed);
-        // Keep the pool above minLiquidity at all times so the inherited core
-        // line-245 underflow (totalLiquidity < minLiquidity) cannot mask the
-        // reward path under scrutiny. The very first add to an empty pool must
-        // therefore be >= minLiquidity; later adds may be small.
+        // Keep the pool above minLiquidity at all times so that the
+        // totalLiquidity - minLiquidity subtraction cannot mask the reward path
+        // under scrutiny. The first add must be >= minLiquidity; later adds may be small.
         (, , , , , uint256 totalLiquidity, , , ) = pool.getPoolInfo();
         uint256 lo = totalLiquidity < MIN_LIQUIDITY ? MIN_LIQUIDITY : (MIN_LIQUIDITY / 1000);
         amount = uint128(bound(amount, lo, 1_000_000));
@@ -139,15 +105,12 @@ contract RewardInvariantHandler is Test {
     }
 
     function removeLiquidity(uint256 lpSeed, uint128 numShares) external {
-        callsRemove++;
         address lp = _lp(lpSeed);
 
         // Pre-compute the reward decrement to detect a *reward* underflow
         // independently of the call's own revert reason.
         (, , , uint256[] memory sharesOverTime, ) = pool.getLpInfo(lp);
         if (sharesOverTime.length == 0) {
-            vm.prank(lp);
-            try pool.removeLiquidity(lp, numShares) {} catch {}
             return;
         }
         uint256 currShares = sharesOverTime[sharesOverTime.length - 1];
@@ -156,29 +119,22 @@ contract RewardInvariantHandler is Test {
         }
         numShares = uint128(bound(numShares, 1, currShares));
 
-        // Classify the two distinct underflow sites BEFORE the call. Returns true
-        // when the line-252 reward decrement would underflow AND the inherited
-        // core line-245 subtraction is proven safe (so a Panic from the call below
-        // is attributable to line 252, not line 245).
         bool rewardSiteWouldUnderflow = _checkRemoveDecrement(lp, numShares);
 
         vm.prank(lp);
         try pool.removeLiquidity(lp, numShares) {
             successfulRemoves++;
         } catch (bytes memory reason) {
-            // Record the ACTUAL revert only when it is an arithmetic Panic(0x11)
-            // and the precondition pins it to the reward site (line 252). This is
-            // the flag a real guard asserts against: a saturating fix at line 252
-            // makes this call succeed, flipping the flag to false.
+            // Record the revert only when it is an arithmetic Panic(0x11) and the
+            // precondition pins it to the reward site.
             if (rewardSiteWouldUnderflow && _isArithmeticPanic(reason)) {
                 removeActualRevertSeen = true;
-                rewardUnderflowContext = "removeLiquidity:252 actual Panic(0x11) underflow";
+                rewardUnderflowContext = "removeLiquidity: reward decrement reverted with Panic(0x11)";
             }
         }
     }
 
     function borrow(uint256 borrowerSeed, uint128 collAmount) external {
-        callsBorrow++;
         address b = _borrower(borrowerSeed);
         collAmount = uint128(bound(collAmount, 1, 1_000_000));
         vm.prank(b);
@@ -189,9 +145,8 @@ contract RewardInvariantHandler is Test {
     }
 
     function repay(uint256 loanSeed, uint256 borrowerSeed) external {
-        callsRepay++;
         address b = _borrower(borrowerSeed);
-        uint256 loanIdx = bound(loanSeed, 1, nextLoanIdxSeen == 0 ? 1 : nextLoanIdxSeen);
+        uint256 loanIdx = bound(loanSeed, 1, nextLoanIdxSeen);
         // loanIdxToLoanInfo returns (repayment, collateral, loanAmount, totalLpShares, expiry, repaid)
         (uint128 repayment, , , , , ) = pool.loanIdxToLoanInfo(loanIdx);
         vm.prank(b);
@@ -203,7 +158,6 @@ contract RewardInvariantHandler is Test {
     }
 
     function claim(uint256 lpSeed, uint256 startLoan, uint256 count, bool reinvest) external {
-        callsClaim++;
         address lp = _lp(lpSeed);
         if (nextLoanIdxSeen <= 1) return;
         startLoan = bound(startLoan, 1, nextLoanIdxSeen - 1);
@@ -215,23 +169,22 @@ contract RewardInvariantHandler is Test {
         }
 
         vm.prank(lp);
-        try pool.claim(lp, idxs, reinvest, block.timestamp) {
-            successfulClaims++;
-        } catch (bytes memory reason) {
-            // For claim, the only user-data-dependent CHECKED subtraction is the
-            // reward decrement at BasePool.sol:437 (the rest of the claim path uses
-            // unchecked increments / guarded divisions). An arithmetic Panic(0x11)
-            // here is therefore attributable to the S1 reward bookkeeping.
-            _flagClaimArithmeticPanic(reason);
+        try pool.claim(lp, idxs, reinvest, block.timestamp) {} catch (bytes memory reason) {
+            // No checked subtraction in claim depends on user data, so an arithmetic
+            // Panic(0x11) here means the reward decrement stopped saturating.
+            if (_isArithmeticPanic(reason)) {
+                claimUnderflowSeen = true;
+                rewardUnderflowContext = "claim: reward decrement reverted with Panic(0x11)";
+            }
         }
     }
 
     // --- detection helpers ---
 
     /**
-     * @return rewardSiteWouldUnderflow true iff the line-252 reward decrement
-     *         would underflow AND the inherited core line-245 subtraction is safe
-     *         (so a subsequent Panic from removeLiquidity is attributable to 252).
+     * @return true iff the reward decrement exceeds the tracker AND
+     *         totalLiquidity - minLiquidity is safe, so that a Panic from
+     *         removeLiquidity is attributable to the reward decrement.
      */
     function _checkRemoveDecrement(address lp, uint128 numShares) internal returns (bool) {
         // getPoolInfo() returns (loanCcy, collCcy, maxLoanPerColl, minLoan,
@@ -239,24 +192,14 @@ contract RewardInvariantHandler is Test {
         (, , , , , uint256 totalLiquidity, uint256 totalLpShares, , ) = pool.getPoolInfo();
         if (totalLpShares == 0) return false;
 
-        // SITE 1 (inherited MYSO core, BasePool.sol:245): (totalLiquidity - minLiquidity)
-        // underflows when totalLiquidity < minLiquidity. This is NOT the S1 reward bug;
-        // recorded separately so it never inflates the S1 verdict.
-        if (totalLiquidity < MIN_LIQUIDITY) {
-            coreLine245UnderflowSeen = true;
-            return false; // line 252 is unreachable when line 245 reverts first
-        }
+        // With totalLiquidity < minLiquidity the call reverts before the reward decrement.
+        if (totalLiquidity < MIN_LIQUIDITY) return false;
 
-        // SITE 2 (reward delta, BasePool.sol:252): lastTrackedLiquidity - liquidityRemoved.
-        // Recompute liquidityRemoved exactly as BasePool.sol:244-245 does.
+        // Recompute liquidityRemoved exactly as BasePool.removeLiquidity does.
         uint256 liquidityRemoved = (uint256(numShares) * (totalLiquidity - MIN_LIQUIDITY)) / totalLpShares;
         uint256 tracked = pool.lastTrackedLiquidity(lp);
         if (liquidityRemoved > tracked) {
-            // Precondition only: this is the arithmetic state a saturating fix is
-            // meant to tolerate. Used by the deterministic characterization test,
-            // NOT by the post-fix guard.
             removeUnderflowPreconditionSeen = true;
-            rewardUnderflowContext = "removeLiquidity:252 liquidityRemoved > lastTrackedLiquidity";
             return true;
         }
         return false;
@@ -272,12 +215,5 @@ contract RewardInvariantHandler is Test {
             code := mload(add(reason, 0x24))
         }
         return selector == 0x4e487b71 && code == 0x11;
-    }
-
-    function _flagClaimArithmeticPanic(bytes memory reason) internal {
-        if (_isArithmeticPanic(reason)) {
-            claimUnderflowSeen = true;
-            rewardUnderflowContext = "claim:437 lastTrackedLiquidity - claimInfo.loanAmount underflow";
-        }
     }
 }

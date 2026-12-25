@@ -122,8 +122,8 @@ flipped from proving-the-bug to proving-the-fix.
 > NOTE: the original code had a second, *inherited MYSO-core* underflow in
 > `removeLiquidity` (`totalLiquidity - minLiquidity`), because the first add to an
 > empty pool only needed `>= minLiquidity/1000`. The first add must now exceed
-> `minLiquidity`. The harness still tracks this case separately
-> (`coreLine245UnderflowSeen`); it is not part of the S1 verdict.
+> `minLiquidity`. The harness keeps the pool above `minLiquidity`, so this case
+> cannot be mistaken for S1.
 
 ---
 
