@@ -149,5 +149,6 @@ yarn test:foundry
 The inherited core suite historically ran with `REWARD_COEFFICIENT='0'`, so the
 reward *amounts* were always zero across the ~150 share-array edge-case tests.
 `test/pool.spec.ts` now reads the coefficient from the `REWARD_COEFFICIENT` env var
-(default `'0'`), and CI runs the suite twice (0 and `1e15`) so the bookkeeping
-side-effects are exercised under live rewards across every scenario.
+(default `'0'`), and CI runs the suite twice (0 and `1e15`). Most of these tests
+still request no reward in the second run, because they add liquidity at time 0
+([#47](https://github.com/VinuChain/VinuFinance-Backend/issues/47)).
