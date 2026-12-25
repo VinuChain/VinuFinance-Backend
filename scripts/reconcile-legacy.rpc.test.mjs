@@ -231,12 +231,20 @@ test("remote text is printed on one line and cannot be a workflow command", () =
   assert.equal(oneLine("x".repeat(9_999)).length, 500);
 });
 
+// A report must describe one block, so every read of state names it.
+function assertReadsAtHead(requests) {
+  const reads = requests.filter(({ method }) => ["eth_call", "eth_getCode"].includes(method));
+  assert.ok(reads.length > 100);
+  for (const { method, params } of reads) assert.equal(params[1], hex(HEAD), `${method} ${JSON.stringify(params[0])}`);
+}
+
 test("a complete run passes and only reads", async (t) => {
   virtualTime(t);
   const { code, error, report, requests, stderr } = await reconcile(t);
   assert.ifError(error);
   assert.equal(code, 2, JSON.stringify(report.findings));
   assert.equal(report.summary.errors, 0);
+  assertReadsAtHead(requests);
   assert.equal(report.summary.analyticsAvailability, "AVAILABLE");
   assert.equal(report.lpPositions.pools[0].positions[0].fullExit.status, "SUCCESS");
   assert.equal(report.pools[0].loans.scanned, 1);
@@ -446,6 +454,7 @@ test("revenue in a token outside the manifest is read from the Controller", asyn
   });
   const complete = await run(3);
   assert.equal(complete.code, 2, complete.stderr[0]);
+  assertReadsAtHead(complete.requests);
   const fees = Object.values(complete.report.analytics.fees.byToken).find((item) => same(item.tokenAddress, token));
   assert.deepEqual([fees.directRevenue, fees.currentRevenue, fees.grossRevenue, fees.unattributedRevenue], ["3", "3", "3", "0"]);
   assert.deepEqual(errorCodes(await run(4)), ["ANALYTICS_REVENUE_UNATTRIBUTED", "ANALYTICS_UNAVAILABLE"]);
