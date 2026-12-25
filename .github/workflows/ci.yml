@@ -28,8 +28,8 @@ jobs:
   # and at a realistic non-zero coefficient (audit finding T1).
   #
   # SCOPE of the non-zero leg: it makes the dangerous `lastTrackedLiquidity`
-  # bookkeeping (the S1 subtraction at BasePool.sol:252/:437) execute across every
-  # share-array edge case. It does NOT make most reward *amounts* live, because
+  # subtractions in BasePool (finding S1) execute across every share-array edge
+  # case. It does NOT make most reward *amounts* live, because
   # those tests use the real Controller without whitelisting/funding the pool and
   # BasePool swallows the resulting `requestTokenDistribution` revert (try/catch).
   # Live reward-amount accounting is covered by the dedicated `reward requests`
@@ -201,7 +201,8 @@ jobs:
         uses: crytic/slither-action@b52cc1cbfee9ca3e8722dd5224299d16c9a6b80f # v0.4.2
         with:
           slither-config: slither.config.json
-          fail-on: high
+          # Without this line the action fails on every finding.
+          fail-on: config
           slither-version: "0.11.4"
           ignore-compile: true
-          slither-args: "--exclude-dependencies --compile-force-framework hardhat"
+          slither-args: "--compile-force-framework hardhat"

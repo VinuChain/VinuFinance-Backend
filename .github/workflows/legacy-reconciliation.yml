@@ -42,6 +42,7 @@ jobs:
         id: reconcile
         shell: bash
         run: |
+          printf 'GITHUB_SHA=%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/backend-github-sha.txt"
           set +e
           node scripts/reconcile-legacy.mjs --json --rpc-url "$LEGACY_RPC_URL" > "$RUNNER_TEMP/legacy-reconciliation.json" 2> "$RUNNER_TEMP/legacy-reconciliation.stderr"
           exit_code=$?
@@ -57,9 +58,7 @@ jobs:
           let report;
           try {
             report = JSON.parse(readFileSync(reportPath, "utf8"));
-          } catch {
-            report = undefined;
-          }
+          } catch {}
 
           const value = (item) => String(item ?? "unavailable").replaceAll("|", "\\|").replaceAll("\n", " ");
           const status = report?.summary?.status ?? "UNAVAILABLE";
@@ -102,20 +101,6 @@ jobs:
           path: |
             ${{ runner.temp }}/legacy-reconciliation.json
             ${{ runner.temp }}/legacy-reconciliation.stderr
+            ${{ runner.temp }}/backend-github-sha.txt
           if-no-files-found: warn
-          retention-days: 14
-
-      - name: Upload backend revision metadata
-        if: always()
-        shell: bash
-        run: |
-          printf 'GITHUB_SHA=%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/backend-github-sha.txt"
-
-      - name: Upload backend revision artifact
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: legacy-reconciliation-backend-${{ github.run_id }}
-          path: ${{ runner.temp }}/backend-github-sha.txt
-          if-no-files-found: error
           retention-days: 14
