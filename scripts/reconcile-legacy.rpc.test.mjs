@@ -52,14 +52,14 @@ import {
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), "reconcile-legacy.mjs");
 // Answers with each response in turn, then repeats the last one.
-function client(clock, responses, options = {}) {
+function client(clock, responses) {
   const calls = [];
   const fetchImpl = async (_url, init) => {
     calls.push({ at: clock.now, body: init.body });
     if (calls.length > 1_000) throw new Error("The fake RPC saw too many requests");
     return responses[Math.min(calls.length, responses.length) - 1](init);
   };
-  return { rpc: new RpcClient(RPC_URL, { ...options, fetchImpl }), calls };
+  return { rpc: new RpcClient(RPC_URL, { fetchImpl }), calls };
 }
 
 // Never answers. The timeout signal alone does not keep the process alive, so a

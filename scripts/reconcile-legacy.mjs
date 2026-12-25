@@ -238,7 +238,7 @@ class ExplorerClient {
     }
   }
 
-  async request(path, query = {}, { retryNotFound = false, budget } = {}) {
+  async request(path, query = {}, { retryNotFound = false, budget }) {
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     for (let attempt = 1; ; attempt += 1) {
@@ -400,9 +400,6 @@ const isRateLimit = (error) => !isEvmFailure(error) && (error.code === -32005 ||
 class RpcClient {
   constructor(url, {
     timeoutMs = RPC_TIMEOUT_MS,
-    totalMs = RPC_TOTAL_MS,
-    maxAttempts = RPC_MAX_ATTEMPTS,
-    backoffMs = RPC_BACKOFF_MS,
     fetchImpl = globalThis.fetch,
   } = {}) {
     const parsed = new URL(url);
@@ -410,10 +407,7 @@ class RpcClient {
     this.requestUrl = parsed.toString();
     this.url = safeRpcOrigin(parsed);
     this.timeoutMs = timeoutMs;
-    this.totalMs = totalMs;
-    this.deadline = Date.now() + totalMs;
-    this.maxAttempts = maxAttempts;
-    this.backoffMs = backoffMs;
+    this.deadline = Date.now() + RPC_TOTAL_MS;
     this.fetchImpl = fetchImpl;
     this.nextId = 1;
     this.resumeAt = 0;
@@ -488,7 +482,7 @@ class RpcClient {
     for (let attempt = 1; ; attempt += 1) {
       await this.waitForRateLimit();
       const remainingMs = this.deadline - Date.now();
-      if (remainingMs <= 0) throw this.fail(`RPC reads exceeded the total limit of ${this.totalMs}ms`);
+      if (remainingMs <= 0) throw this.fail(`RPC reads exceeded the total limit of ${RPC_TOTAL_MS}ms`);
       this.requestsSent += 1;
       if (attempt > 1) this.retries += 1;
       const { response, payload } = await this.post(method, body, Math.min(this.timeoutMs, remainingMs));
@@ -508,9 +502,9 @@ class RpcClient {
       } else {
         throw this.fail(`RPC ${method} returned an invalid answer`);
       }
-      if (attempt >= this.maxAttempts) throw this.fail(`${limit}: still rate limited after ${attempt} attempts of ${method}`);
-      const resumeAt = Date.now() + Math.max(backoffWithJitter(attempt, this.backoffMs, RPC_MAX_BACKOFF_MS), retryAfterMs(response.headers.get("retry-after")));
-      if (resumeAt >= this.deadline) throw this.fail(`${limit}: the next retry of ${method} would exceed the total limit of ${this.totalMs}ms`);
+      if (attempt >= RPC_MAX_ATTEMPTS) throw this.fail(`${limit}: still rate limited after ${attempt} attempts of ${method}`);
+      const resumeAt = Date.now() + Math.max(backoffWithJitter(attempt, RPC_BACKOFF_MS, RPC_MAX_BACKOFF_MS), retryAfterMs(response.headers.get("retry-after")));
+      if (resumeAt >= this.deadline) throw this.fail(`${limit}: the next retry of ${method} would exceed the total limit of ${RPC_TOTAL_MS}ms`);
       this.pauseUntil(resumeAt);
     }
   }
@@ -861,9 +855,9 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
       let entitlement = 0n;
       try {
         entitlement = lpEntitlement(
-          BigInt(poolReport.config.totalLiquidity),
-          BigInt(poolReport.config.minLiquidity),
-          BigInt(poolReport.config.totalLpShares),
+          poolReport.config.totalLiquidity,
+          poolReport.config.minLiquidity,
+          poolReport.config.totalLpShares,
           currentShares,
         );
       } catch (error) {
@@ -882,17 +876,17 @@ async function readLpPositions(rpc, manifest, poolReports, tag, blockTimestamp, 
         entitlement: entitlement.toString(),
         fromLoanIdx: fromLoanIdx.toString(),
         nextLoanIdx: String(poolReport.config.nextLoanIdx),
-        claimPrefixEmpty: fromLoanIdx === BigInt(poolReport.config.nextLoanIdx),
+        claimPrefixEmpty: fromLoanIdx === poolReport.config.nextLoanIdx,
         earliestRemove: earliestRemove.toString(),
         fullExit,
       });
     }
 
-    const totalLpShares = BigInt(poolReport.config.totalLpShares);
+    const { totalLpShares } = poolReport.config;
     compare(findings, `${pool.id}.lpPositions.currentShares`, totalLpShares, observedShares, "LP_SHARE_RECONCILIATION_MISMATCH");
     const availableLiquidity = totalLpShares === 0n
       ? 0n
-      : BigInt(poolReport.config.totalLiquidity) - BigInt(poolReport.config.minLiquidity);
+      : poolReport.config.totalLiquidity - poolReport.config.minLiquidity;
     const roundingResidual = availableLiquidity - observedEntitlement;
     if (roundingResidual < 0n || roundingResidual > BigInt(positions.length)) {
       addFinding(findings, "error", "LP_ENTITLEMENT_RECONCILIATION_MISMATCH", `${pool.id}.lpPositions.entitlement`, `rounding residual 0..${positions.length}`, roundingResidual);
@@ -1613,15 +1607,15 @@ export {
   validateManifest,
 };
 
-// The options replace the manifest, fetch and the RPC limits in tests.
-export async function main(argv = process.argv.slice(2), { manifest: testManifest, fetchImpl, rpcOptions } = {}) {
+// The options replace the manifest and fetch in tests.
+export async function main(argv = process.argv.slice(2), { manifest: testManifest, fetchImpl } = {}) {
   const args = parseArgs(argv);
   if (args.help) {
     printHelp();
     return 0;
   }
   const manifest = validateManifest(testManifest ?? loadManifest(args.manifest));
-  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl, { fetchImpl, ...rpcOptions });
+  const rpc = new RpcClient(args.rpcUrl ?? manifest.network.rpcUrl, { fetchImpl });
   const explorerOptions = { fetchImpl, stats: { requests: 0, retries: 0, waitedMs: 0 } };
   try {
     return await reconcile(args, manifest, rpc, explorerOptions);
