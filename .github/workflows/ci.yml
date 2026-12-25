@@ -27,14 +27,11 @@ jobs:
   # The matrix runs the suite twice: at the historical zero reward coefficient,
   # and at a realistic non-zero coefficient (audit finding T1).
   #
-  # SCOPE of the non-zero leg: it makes the dangerous `lastTrackedLiquidity`
-  # subtractions in BasePool (finding S1) execute across every share-array edge
-  # case. It does NOT make most reward *amounts* live, because
-  # those tests use the real Controller without whitelisting/funding the pool and
-  # BasePool swallows the resulting `requestTokenDistribution` revert (try/catch).
-  # Live reward-amount accounting is covered by the dedicated `reward requests`
-  # block in pool.spec.ts and by the Foundry harness (which uses a non-reverting
-  # reward mock). Both legs must stay green.
+  # Only the non-zero leg asks the Controller for rewards: with a zero coefficient,
+  # BasePool returns before that call. The `lastTrackedLiquidity` subtractions
+  # (finding S1, fixed) run in both legs. Exact reward amounts are checked in the
+  # `reward requests` block of pool.spec.ts and by the Foundry harness. Both legs
+  # must stay green.
   hardhat:
     name: hardhat-tests (REWARD_COEFFICIENT=${{ matrix.reward_coefficient }})
     runs-on: ubuntu-latest
@@ -201,7 +198,7 @@ jobs:
         uses: crytic/slither-action@b52cc1cbfee9ca3e8722dd5224299d16c9a6b80f # v0.4.2
         with:
           slither-config: slither.config.json
-          # Without this line the action fails on every finding.
+          # The level is set in slither.config.json.
           fail-on: config
           slither-version: "0.11.4"
           ignore-compile: true
