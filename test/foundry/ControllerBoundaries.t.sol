@@ -158,8 +158,11 @@ contract ControllerBoundariesTest is Test {
     // reason; as a pool it is stopped by the registry.
     function test_oneByteCountsAsCode() public {
         vm.etch(OTHER, hex"00");
-        vm.expectRevert(bytes(""));
-        new Controller(IERC20(OTHER), 1, 1, 1, 1, 1, 0, address(this));
+        try new Controller(IERC20(OTHER), 1, 1, 1, 1, 1, 0, address(this)) {
+            fail("The Controller must not deploy.");
+        } catch (bytes memory reason) {
+            assertEq(reason.length, 0);
+        }
 
         controller.createProposal(IPausable(OTHER), IController.Action.WHITELIST, DEADLINE);
         _vote(ALICE, 0);
@@ -266,7 +269,7 @@ contract ControllerBoundariesTest is Test {
     }
 
     function test_snapshotOrderAroundOneMillionSubTimestamps() public {
-        // Stands in for 999,996 more snapshots in this second, which would take too many calls.
+        // Stands in for 999,996 more token checks in this second, which would take too many calls.
         vm.store(
             address(controller),
             keccak256(abi.encode(NOW, SUB_TIMESTAMP_COUNTER_SLOT)),

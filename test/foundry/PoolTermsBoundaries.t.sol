@@ -71,9 +71,16 @@ contract PoolTermsBoundariesTest is Test {
             PoolArgs memory args = _args();
             if (i < 2) args.tokens[i] = IERC20(OTHER);
             else args.controller = IController(OTHER);
-            vm.expectRevert(bytes(""));
-            deployPool(args);
+            try this.deployExternally(args) {
+                fail("The pool must not deploy.");
+            } catch (bytes memory reason) {
+                assertEq(reason.length, 0);
+            }
         }
+    }
+
+    function deployExternally(PoolArgs memory args) external {
+        deployPool(args);
     }
 
     // Rates round down, so the amounts are chosen to make any rate or liquidity that is off by 1 show up in the
