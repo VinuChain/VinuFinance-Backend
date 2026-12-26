@@ -3,8 +3,12 @@ pragma solidity ^0.8.0;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-// Two-element arrays, which Solidity cannot write as literals. The BasePool constructor
-// takes its tokens, rates and bounds this way.
+// Short arrays, which Solidity cannot write as literals.
+
+function oneUint(uint256 value) pure returns (uint256[] memory list) {
+    list = new uint256[](1);
+    list[0] = value;
+}
 
 function tokenPair(IERC20 first, IERC20 second) pure returns (IERC20[] memory pair) {
     pair = new IERC20[](2);

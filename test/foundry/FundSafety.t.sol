@@ -8,8 +8,13 @@ import {MockFakeController} from "../../contracts/MockFakeController.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
-import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
+import {
+    CallbackSafetyToken,
+    RecipientFeeSafetyToken,
+    TestToken,
+    ZeroDecimalTestToken
+} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract MetadataSafetyToken is TestToken {
@@ -41,24 +46,6 @@ contract ToggleFeeSafetyToken is TestToken {
         uint256 fee = amount / 10;
         super._transfer(from, to, amount - fee);
         if (fee > 0) _burn(from, fee);
-    }
-}
-
-contract RecipientFeeSafetyToken is TestToken {
-    bool public feeEnabled;
-
-    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
-
-    function setFeeEnabled(bool enabled) external {
-        feeEnabled = enabled;
-    }
-
-    function _transfer(address from, address to, uint256 amount) internal override {
-        super._transfer(from, to, amount);
-        if (feeEnabled) {
-            uint256 fee = amount / 10;
-            if (fee > 0) _burn(to, fee);
-        }
     }
 }
 
@@ -101,34 +88,6 @@ contract RebaseSafetyToken is TestToken {
     }
 }
 
-contract CallbackSafetyToken is TestToken {
-    address public callbackTarget;
-    bytes public callbackData;
-    bool public callbackEnabled;
-    bool private entered;
-
-    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
-
-    function configureCallback(address target, bytes calldata data) external {
-        callbackTarget = target;
-        callbackData = data;
-    }
-
-    function setCallbackEnabled(bool enabled) external {
-        callbackEnabled = enabled;
-    }
-
-    function _transfer(address from, address to, uint256 amount) internal override {
-        super._transfer(from, to, amount);
-        if (callbackEnabled && !entered) {
-            entered = true;
-            (bool success, ) = callbackTarget.call(callbackData);
-            entered = false;
-            require(success, "callback reentry");
-        }
-    }
-}
-
 contract PausableSafetyTarget is IPausable {
     bool public paused;
 
@@ -145,11 +104,6 @@ contract FundSafetyTest is Test {
     uint128 constant MIN_LIQUIDITY = 5_000;
     uint256 constant MIN_LOAN = 200;
     uint256 constant LOAN_TENOR = 86_400;
-    uint256 constant MAX_LOAN_PER_COLL = 1;
-    uint256 constant R1 = 2e17;
-    uint256 constant R2 = 2e16;
-    uint256 constant BND1 = 5_000;
-    uint256 constant BND2 = 10_000;
     uint256 constant CREATOR_FEE = 8;
     uint96 constant REWARD_COEFFICIENT = 1e15;
 
@@ -171,19 +125,12 @@ contract FundSafetyTest is Test {
         uint256 tenor,
         uint256 minLoan
     ) internal returns (BasePool pool) {
-        pool = new BasePool(
-            tokenPair(loan, collateral),
-            collDecimals,
-            tenor,
-            MAX_LOAN_PER_COLL,
-            uintPair(R1, R2),
-            uintPair(BND1, BND2),
-            minLoan,
-            CREATOR_FEE,
-            MIN_LIQUIDITY,
-            controller,
-            REWARD_COEFFICIENT
-        );
+        PoolArgs memory args = defaultPool(loan, collateral, collDecimals, controller);
+        args.tenor = tenor;
+        args.minLoan = minLoan;
+        args.creatorFee = CREATOR_FEE;
+        args.rewardCoefficient = REWARD_COEFFICIENT;
+        pool = deployPool(args);
     }
 
     function test_initialLiquidityStrictReserve_fullExitAndReinit() public {
@@ -521,26 +468,10 @@ contract FundSafetyTest is Test {
 
         // At the minimum valid loan, the low-liquidity rate peak must still
         // produce a repayment that fits LoanInfo.repayment (uint128).
-        uint256[] memory excessiveRates = uintPair(R1, R2);
-        excessiveRates[0] =
-            ((uint256(type(uint128).max) - MIN_LOAN + 1) * 1e18 - 1) /
-                MIN_LOAN /
-                BND1 +
-            1;
+        PoolArgs memory args = defaultPool(loan, collateral, 0, controller);
+        args.rs[0] = ((uint256(type(uint128).max) - args.minLoan + 1) * 1e18 - 1) / args.minLoan / args.bnds[0] + 1;
         vm.expectRevert(bytes("Rate parameters too large."));
-        new BasePool(
-            tokenPair(IERC20(address(loan)), IERC20(address(collateral))),
-            0,
-            LOAN_TENOR,
-            MAX_LOAN_PER_COLL,
-            excessiveRates,
-            uintPair(BND1, BND2),
-            MIN_LOAN,
-            CREATOR_FEE,
-            MIN_LIQUIDITY,
-            IController(address(controller)),
-            REWARD_COEFFICIENT
-        );
+        deployPool(args);
     }
 
     function test_borrowRejectsOnBehalfOfWithoutChangingPoolState() public {

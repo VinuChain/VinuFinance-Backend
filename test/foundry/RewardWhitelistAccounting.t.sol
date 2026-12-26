@@ -5,7 +5,7 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/interfaces/IERC165.sol";
 
@@ -70,8 +70,6 @@ contract ToggleRewardController is IController {
 }
 
 contract RewardWhitelistAccountingTest is Test {
-    uint256 constant LOAN_TENOR = 86_400;
-    uint96 constant REWARD_COEFFICIENT = 1e15;
     address constant ALICE = address(0xA11CE);
 
     TestToken loan;
@@ -83,10 +81,9 @@ contract RewardWhitelistAccountingTest is Test {
         loan = new TestToken("Reward loan", "RWL");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
         controller = new ToggleRewardController();
-        pool = new BasePool(
-            tokenPair(loan, collateral), 0, LOAN_TENOR, 1, uintPair(2e17, 2e16), uintPair(5_000, 10_000),
-            200, 0, 5_000, IController(address(controller)), REWARD_COEFFICIENT
-        );
+        PoolArgs memory args = defaultPool(loan, collateral, 0, controller);
+        args.rewardCoefficient = 1e15;
+        pool = deployPool(args);
 
         loan.mintAndApprove(ALICE, 6_000, address(pool));
         vm.prank(ALICE);
