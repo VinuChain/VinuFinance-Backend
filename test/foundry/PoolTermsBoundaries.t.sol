@@ -15,12 +15,11 @@ contract PoolTermsBoundariesTest is Test {
     uint256 constant BASE = 1e18;
     uint256 constant LOAN_TENOR = 86_400;
     uint256 constant MAX_CREATOR_FEE = 3e16;
-    uint256 constant LOAN_IDX_SLOT = 12;
     // Leaves 1000 to lend in the default pool and mints 1200 shares.
     uint128 constant DEPOSIT = 6_000;
     // Borrows exactly the minimum loan of 200 from those 1000: 250 * 1000 / (250 + 1000).
     uint128 constant PLEDGE = 250;
-    // Borrows exactly type(uint128).max from the huge pool; every further unit adds 1 to the loan.
+    // Borrows exactly type(uint128).max from the huge pool; each of the next two units adds 1.
     uint128 constant UINT128_LOAN_PLEDGE = 0x80404040404040404040404040404040;
 
     address constant LP = address(0xA11CE);
@@ -164,18 +163,6 @@ contract PoolTermsBoundariesTest is Test {
         assertEq(loanAmount, 500);
     }
 
-    // Reaching this index takes 2**32 - 3 borrows, so it is written to storage.
-    function test_borrowUsesTheLastLoanIndex() public {
-        BasePool pool = _fund(_args(), DEPOSIT);
-        uint256 lastIdx = type(uint32).max - 1;
-        vm.store(address(pool), bytes32(LOAN_IDX_SLOT), bytes32(lastIdx));
-        _borrow(pool, PLEDGE, 0);
-
-        assertEq(pool.loanIdxToBorrower(lastIdx), BORROWER);
-        (, , , , , , , , uint256 loanIdx) = pool.getPoolInfo();
-        assertEq(loanIdx, type(uint32).max);
-    }
-
     function test_borrowAndAddLiquidityEmitTheReferralCode() public {
         BasePool pool = _fund(_args(), DEPOSIT);
         vm.expectEmit(true, true, true, true, address(pool));
@@ -210,21 +197,6 @@ contract PoolTermsBoundariesTest is Test {
         emit IBasePool.ApprovalUpdate(LP, OTHER, 0x0f);
         vm.prank(LP);
         pool.setApprovals(OTHER, 0x0f);
-    }
-
-    function test_claimAcceptsAFullBatch() public {
-        BasePool pool = _fund(_args(), 1_000_000);
-        uint256[] memory loanIdxs = new uint256[](50);
-        for (uint256 i = 0; i < loanIdxs.length; i++) {
-            _borrow(pool, 1_000, 0);
-            loanIdxs[i] = i + 1;
-        }
-        vm.warp(block.timestamp + LOAN_TENOR + 1);
-
-        vm.prank(LP);
-        pool.claim(LP, loanIdxs, false, block.timestamp);
-        assertEq(collateral.balanceOf(LP), 50_000);
-        assertEq(pool.MAX_CLAIM_BATCH(), 50);
     }
 
     // The first LP's exit and the late deposit raise the value of the small LP's 6 shares above its deposit of 31.

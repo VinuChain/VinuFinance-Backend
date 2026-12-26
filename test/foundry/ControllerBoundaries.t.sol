@@ -268,6 +268,7 @@ contract ControllerBoundariesTest is Test {
         _claim(ALICE, revenue, 1, 0);
     }
 
+    // Records a known limit, not the wanted result: Bob should be able to claim. Change it when issue #50 is fixed.
     function test_snapshotOrderAroundOneMillionSubTimestamps() public {
         // Stands in for 999,996 more token checks in this second, which would take too many calls.
         vm.store(

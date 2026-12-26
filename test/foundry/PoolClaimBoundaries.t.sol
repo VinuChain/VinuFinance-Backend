@@ -73,6 +73,7 @@ contract PoolClaimBoundariesTest is Test {
 
         (uint256 repayments, ) = _claim(pool, LP, loanIdxs);
         assertEq(repayments, 50 * REPAYMENT);
+        assertEq(pool.MAX_CLAIM_BATCH(), 50);
         (uint32 fromLoanIdx, , , , ) = pool.getLpInfo(LP);
         assertEq(fromLoanIdx, 51);
     }
@@ -137,6 +138,29 @@ contract PoolClaimBoundariesTest is Test {
         assertEq(shares[1], 200_000);
         assertEq(shares[2], 400_000);
         assertEq(changes, uintPair(2, 3));
+    }
+
+    // Reading the whole history again would make claims cost more with every share change, until none fits in a block.
+    function test_claimSkipsHistoryThatWasAlreadyClaimed() public {
+        BasePool pool = _pool(1, MIN_LIQUIDITY);
+        _add(pool, LP, 100_000);
+        _borrowAndRepay(pool, PLEDGE);
+        _add(pool, LP, 99_900);
+        _borrowAndRepay(pool, PLEDGE);
+        _add(pool, LP, 199_700);
+        _claim(pool, LP, oneUint(1));
+
+        uint256 changesSlot = uint256(keccak256(abi.encode(LP, LP_INFO_SLOT))) + 2;
+        bytes32 claimedChange = keccak256(abi.encode(changesSlot));
+        bytes32 nextChange = bytes32(uint256(claimedChange) + 1);
+        assertEq(uint256(vm.load(address(pool), claimedChange)), 2);
+        assertEq(uint256(vm.load(address(pool), nextChange)), 3);
+
+        vm.record();
+        _claim(pool, LP, oneUint(2));
+        (bytes32[] memory reads, ) = vm.accesses(address(pool));
+        assertFalse(_contains(reads, claimedChange));
+        assertTrue(_contains(reads, nextChange));
     }
 
     function test_claimWorksWhenThePoolHadASingleShare() public {
@@ -216,6 +240,9 @@ contract PoolClaimBoundariesTest is Test {
         _borrowAndRepay(pool, PLEDGE);
         _add(pool, LP, 19_990);
         assertEq(_borrowAndRepay(pool, PLEDGE), lastLoanIdx);
+        assertEq(pool.loanIdxToBorrower(lastLoanIdx), BORROWER);
+        (, , , , , , , , uint256 nextLoanIdx) = pool.getPoolInfo();
+        assertEq(nextLoanIdx, type(uint32).max);
 
         // Half of the first loan and 120,000 of 220,000 shares of the second.
         (uint256 repayments, ) = _claim(pool, LP, uintPair(lastLoanIdx - 1, lastLoanIdx));
@@ -235,10 +262,11 @@ contract PoolClaimBoundariesTest is Test {
         // An LP that changed its shares after every loan. Getting here takes 2**32 - 2 loans.
         uint256 loanIdx = type(uint32).max;
         uint256 sharesSlot = uint256(keccak256(abi.encode(LP, LP_INFO_SLOT))) + 1;
+        assertEq(uint256(vm.load(address(pool), bytes32(sharesSlot))), 1);
         vm.store(address(pool), bytes32(LOAN_IDX_SLOT), bytes32(loanIdx));
-        _storeArrayEnd(pool, sharesSlot, loanIdx - 1, 100_000);
+        _storeArrayEnd(pool, sharesSlot, loanIdx - 1, 99_999);
         _storeArrayEnd(pool, sharesSlot + 1, loanIdx - 2, loanIdx - 1);
-        assertEq(pool.getCurrentLpShares(LP), 100_000);
+        assertEq(pool.getCurrentLpShares(LP), 99_999);
 
         loan.mintAndApprove(LP, 1_000, address(pool));
         vm.expectRevert(bytes("Loan index too large."));
@@ -254,6 +282,13 @@ contract PoolClaimBoundariesTest is Test {
         args.minLoan = minLoan;
         args.minLiquidity = minLiquidity;
         return deployPool(args);
+    }
+
+    function _contains(bytes32[] memory slots, bytes32 slot) internal pure returns (bool) {
+        for (uint256 i = 0; i < slots.length; i++) {
+            if (slots[i] == slot) return true;
+        }
+        return false;
     }
 
     /// @dev Sets the length and the last value of a storage array.
