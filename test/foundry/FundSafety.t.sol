@@ -9,7 +9,12 @@ import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
 import {tokenPair, uintPair} from "./mocks/Pairs.sol";
-import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
+import {
+    CallbackSafetyToken,
+    RecipientFeeSafetyToken,
+    TestToken,
+    ZeroDecimalTestToken
+} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract MetadataSafetyToken is TestToken {
@@ -41,24 +46,6 @@ contract ToggleFeeSafetyToken is TestToken {
         uint256 fee = amount / 10;
         super._transfer(from, to, amount - fee);
         if (fee > 0) _burn(from, fee);
-    }
-}
-
-contract RecipientFeeSafetyToken is TestToken {
-    bool public feeEnabled;
-
-    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
-
-    function setFeeEnabled(bool enabled) external {
-        feeEnabled = enabled;
-    }
-
-    function _transfer(address from, address to, uint256 amount) internal override {
-        super._transfer(from, to, amount);
-        if (feeEnabled) {
-            uint256 fee = amount / 10;
-            if (fee > 0) _burn(to, fee);
-        }
     }
 }
 
@@ -98,34 +85,6 @@ contract RebaseSafetyToken is TestToken {
     function _transfer(address from, address to, uint256 amount) internal override {
         super._transfer(from, to, amount);
         if (rebaseEnabled) _mint(to, 1);
-    }
-}
-
-contract CallbackSafetyToken is TestToken {
-    address public callbackTarget;
-    bytes public callbackData;
-    bool public callbackEnabled;
-    bool private entered;
-
-    constructor(string memory name_, string memory symbol_) TestToken(name_, symbol_) {}
-
-    function configureCallback(address target, bytes calldata data) external {
-        callbackTarget = target;
-        callbackData = data;
-    }
-
-    function setCallbackEnabled(bool enabled) external {
-        callbackEnabled = enabled;
-    }
-
-    function _transfer(address from, address to, uint256 amount) internal override {
-        super._transfer(from, to, amount);
-        if (callbackEnabled && !entered) {
-            entered = true;
-            (bool success, ) = callbackTarget.call(callbackData);
-            entered = false;
-            require(success, "callback reentry");
-        }
     }
 }
 

@@ -7,7 +7,8 @@ import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
+import {tokenPair} from "./mocks/Pairs.sol";
+import {PoolArgs, defaultPool, encodePool} from "./mocks/Pools.sol";
 import {TestToken} from "./mocks/TestTokens.sol";
 
 contract SpoofPool is IPausable {
@@ -56,19 +57,9 @@ contract P1ControllerAccountingTest is Test {
         TestToken collateral,
         Controller controller
     ) internal pure returns (bytes memory) {
-        return abi.encode(
-            tokenPair(loan, collateral),
-            uint256(18),
-            uint256(86_400),
-            uint256(1),
-            uintPair(2e17, 2e16),
-            uintPair(5_000, 10_000),
-            uint256(200),
-            uint256(0),
-            uint256(5_000),
-            address(controller),
-            uint96(1e18)
-        );
+        PoolArgs memory args = defaultPool(loan, collateral, 18, controller);
+        args.rewardCoefficient = 1e18;
+        return encodePool(args);
     }
 
     function _voteFor(Controller controller, TestToken vote, IPausable target, uint256 amount) internal {

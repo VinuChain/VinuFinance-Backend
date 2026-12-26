@@ -2,11 +2,11 @@
 pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
-import {BasePool} from "../../contracts/BasePool.sol";
 import {Controller} from "../../contracts/Controller.sol";
 import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {tokenPair, uintPair} from "./mocks/Pairs.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -20,20 +20,6 @@ contract ConstructorGuardsTest is Test {
     uint256 constant MIN_LOAN = 200;
     uint256 constant CREATOR_FEE = 8;
     uint96 constant REWARD_COEFFICIENT = 1e15;
-
-    struct PoolArgs {
-        IERC20[] tokens;
-        uint256 collDecimals;
-        uint256 tenor;
-        uint256 maxLoanPerColl;
-        uint256[] rs;
-        uint256[] bnds;
-        uint256 minLoan;
-        uint256 creatorFee;
-        uint256 minLiquidity;
-        IController controller;
-        uint96 rewardCoefficient;
-    }
 
     struct ControllerArgs {
         // pause, unpause, whitelist, dewhitelist
@@ -56,38 +42,14 @@ contract ConstructorGuardsTest is Test {
     }
 
     function _poolArgs() internal view returns (PoolArgs memory args) {
-        args.tokens = tokenPair(loan, collateral);
-        args.collDecimals = 18;
-        args.tenor = LOAN_TENOR;
-        args.maxLoanPerColl = MAX_LOAN_PER_COLL;
-        args.rs = uintPair(R1, R2);
-        args.bnds = uintPair(BND1, BND2);
-        args.minLoan = MIN_LOAN;
+        args = defaultPool(loan, collateral, 18, controller);
         args.creatorFee = CREATOR_FEE;
-        args.minLiquidity = 5_000;
-        args.controller = controller;
         args.rewardCoefficient = REWARD_COEFFICIENT;
-    }
-
-    function _newPool(PoolArgs memory args) internal {
-        new BasePool(
-            args.tokens,
-            args.collDecimals,
-            args.tenor,
-            args.maxLoanPerColl,
-            args.rs,
-            args.bnds,
-            args.minLoan,
-            args.creatorFee,
-            args.minLiquidity,
-            args.controller,
-            args.rewardCoefficient
-        );
     }
 
     function _expectPoolRevert(PoolArgs memory args, string memory reason) internal {
         vm.expectRevert(bytes(reason));
-        _newPool(args);
+        deployPool(args);
     }
 
     function _controllerArgs() internal pure returns (ControllerArgs memory args) {
@@ -140,6 +102,12 @@ contract ConstructorGuardsTest is Test {
         args.tokens = tokenPair(loan, loan);
         _expectPoolRevert(args, "Loan and collateral must not be the same.");
 
+        for (uint256 i = 0; i < 2; i++) {
+            args = _poolArgs();
+            args.tokens[i] = IERC20(address(0));
+            _expectPoolRevert(args, "Loan and collateral tokens must not be 0.");
+        }
+
         args = _poolArgs();
         args.tokens[1] = IERC20(address(0xBEEF));
         _expectPoolRevert(args, "Collateral token must be a contract.");
@@ -151,6 +119,9 @@ contract ConstructorGuardsTest is Test {
         args = _poolArgs();
         vm.mockCall(address(loan), abi.encodeWithSignature("decimals()"), abi.encode(uint256(31)));
         _expectPoolRevert(args, "Invalid loan decimals.");
+
+        vm.mockCallRevert(address(loan), abi.encodeWithSignature("decimals()"), "");
+        _expectPoolRevert(args, "Token decimals unavailable.");
     }
 
     function test_poolConstructorRejectsOutOfRangeNumbers() public {
@@ -179,6 +150,22 @@ contract ConstructorGuardsTest is Test {
         _expectPoolRevert(args, "Creator fee too high.");
     }
 
+    function test_poolConstructorRejectsBadRatesAndBounds() public {
+        uint256[2][2] memory badPairs = [[R1, R1], [R1, 0]];
+        for (uint256 i = 0; i < badPairs.length; i++) {
+            PoolArgs memory args = _poolArgs();
+            args.rs = uintPair(badPairs[i][0], badPairs[i][1]);
+            _expectPoolRevert(args, "Invalid rate parameters.");
+        }
+
+        badPairs = [[BND1, BND1], [0, BND2]];
+        for (uint256 i = 0; i < badPairs.length; i++) {
+            PoolArgs memory args = _poolArgs();
+            args.bnds = uintPair(badPairs[i][0], badPairs[i][1]);
+            _expectPoolRevert(args, "Invalid liquidity bounds");
+        }
+    }
+
     function test_poolConstructorEmitsNewSubPool() public {
         PoolArgs memory args = _poolArgs();
         vm.expectEmit();
@@ -196,7 +183,7 @@ contract ConstructorGuardsTest is Test {
             address(controller),
             REWARD_COEFFICIENT
         );
-        _newPool(args);
+        deployPool(args);
     }
 
     function test_controllerConstructorRejectsThresholdsOutsideRange() public {
@@ -226,7 +213,12 @@ contract ConstructorGuardsTest is Test {
         _expectControllerRevert(args, "Lock period too large.");
     }
 
-    function test_vetoEpochStartsAtOne() public {
+    function test_controllerConstructorNeedsVoteTokenDecimals() public {
+        vm.mockCallRevert(address(vote), abi.encodeWithSignature("decimals()"), "");
+        _expectControllerRevert(_controllerArgs(), "Vote token decimals unavailable.");
+    }
+
+    function test_vetoEpochStartsAtOneAndRisesOnTransfer() public {
         assertEq(controller.vetoEpoch(), 1);
         controller.transferVetoPower(address(0xB0B), false);
         assertEq(controller.vetoEpoch(), 2);

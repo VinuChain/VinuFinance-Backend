@@ -4,9 +4,8 @@ pragma solidity ^0.8.0;
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
-import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 
 contract PoolRewardGuardsTest is Test {
@@ -33,19 +32,10 @@ contract PoolRewardGuardsTest is Test {
         loan = new TestToken("Reward loan", "RWL");
         collateral = new ZeroDecimalTestToken("Reward collateral", "RWC");
         controller = new MockRewardController();
-        pool = new BasePool(
-            tokenPair(loan, collateral),
-            0,
-            86_400,
-            1,
-            uintPair(2e17, 2e16),
-            uintPair(5_000, 10_000),
-            200,
-            1e16,
-            5_000,
-            IController(address(controller)),
-            1e15
-        );
+        PoolArgs memory args = defaultPool(loan, collateral, 0, controller);
+        args.creatorFee = 1e16;
+        args.rewardCoefficient = 1e15;
+        pool = deployPool(args);
         loan.mintAndApprove(LP, DEPOSIT, address(pool));
         loan.mintAndApprove(BORROWER, DEPOSIT, address(pool));
         collateral.mintAndApprove(BORROWER, COLLATERAL, address(pool));
@@ -104,8 +94,31 @@ contract PoolRewardGuardsTest is Test {
         pool.retryPendingReward(LP, 2_000);
     }
 
-    function test_retryPendingRewardRejectsZeroAmount() public {
+    function test_retryPendingRewardPaysNothingWhileNotWhitelisted() public {
         _accrueRewardDebt();
+        controller.setRewardSupply(REWARD);
+        vm.mockCall(address(controller), abi.encodeCall(controller.poolWhitelisted, (address(pool))), abi.encode(false));
+        assertEq(pool.retryPendingReward(LP, REWARD), 0);
+        assertEq(pool.pendingRewardDebt(LP), REWARD);
+    }
+
+    function test_retryPendingRewardDoesNothingWithoutDebt() public {
+        vm.recordLogs();
+        assertEq(pool.retryPendingReward(LP, REWARD), 0);
+        assertEq(vm.getRecordedLogs().length, 0);
+    }
+
+    function test_poolWithoutRewardsNeverAsksTheController() public {
+        BasePool plainPool = deployPool(defaultPool(loan, collateral, 0, controller));
+        loan.mintAndApprove(LP, DEPOSIT, address(plainPool));
+        vm.startPrank(LP);
+        plainPool.addLiquidity(LP, DEPOSIT, block.timestamp, 0);
+        vm.warp(block.timestamp + 100);
+        plainPool.forceRewardUpdate(LP);
+        assertEq(controller.maxLiquidityRequested(), 0);
+    }
+
+    function test_retryPendingRewardRejectsZeroAmount() public {
         vm.expectRevert(bytes("Invalid reward amount."));
         pool.retryPendingReward(LP, 0);
     }

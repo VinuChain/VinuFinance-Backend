@@ -3,9 +3,8 @@ pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
-import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken} from "./mocks/TestTokens.sol";
 
 contract PoolAccountingGuardsTest is Test {
@@ -35,6 +34,25 @@ contract PoolAccountingGuardsTest is Test {
         controller = new MockRewardController();
         loan = new TestToken("Loan", "LOAN");
         collateral = new TestToken("Collateral", "COLL");
+    }
+
+    function test_addLiquidityRejectsAmountBelowTheMinimum() public {
+        BasePool pool = _pool(MIN_LOAN);
+        vm.expectRevert(bytes("Invalid add amount."));
+        _add(pool, 0);
+    }
+
+    // The depositor would pay and get no shares for it.
+    function test_addLiquidityRejectsDepositThatMintsNoShares() public {
+        BasePool pool = _pool(MIN_LOAN);
+        _add(pool, 6_000);
+        vm.warp(block.timestamp + 120);
+        vm.prank(LP);
+        pool.removeLiquidity(LP, 5_999);
+        assertEq(pool.getCurrentLpShares(LP), 1);
+
+        vm.expectRevert(bytes("Invalid add amount."));
+        _add(pool, 1_000);
     }
 
     function test_addLiquidityRejectsShareTotalAboveUint128() public {
@@ -116,19 +134,10 @@ contract PoolAccountingGuardsTest is Test {
     }
 
     function _pool(uint256 minLoan) internal returns (BasePool pool) {
-        pool = new BasePool(
-            tokenPair(loan, collateral),
-            COLLATERAL_DECIMALS,
-            LOAN_TENOR,
-            1,
-            uintPair(2e17, 2e16),
-            uintPair(5_000, 10_000),
-            minLoan,
-            0,
-            MIN_LIQUIDITY,
-            IController(address(controller)),
-            0
-        );
+        PoolArgs memory args = defaultPool(loan, collateral, COLLATERAL_DECIMALS, controller);
+        args.minLoan = minLoan;
+        args.minLiquidity = MIN_LIQUIDITY;
+        pool = deployPool(args);
         loan.mintAndApprove(LP, 1e40, address(pool));
         collateral.mintAndApprove(BORROWER, 10_000 * BASE, address(pool));
     }

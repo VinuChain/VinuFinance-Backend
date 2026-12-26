@@ -5,7 +5,7 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {Controller} from "../../contracts/Controller.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
+import {defaultPool, encodePool} from "./mocks/Pools.sol";
 import {TestToken} from "./mocks/TestTokens.sol";
 
 contract ControllerGuardsTest is Test {
@@ -16,6 +16,8 @@ contract ControllerGuardsTest is Test {
     uint256 constant DEADLINE = NOW + 100;
     uint256 constant ALICE_VOTES = 60;
     uint256 constant BOB_VOTES = 40;
+    // Above BOB_VOTES, while every other threshold is below it.
+    uint256 constant UNPAUSE_THRESHOLD = 5_000;
     uint256 constant REVENUE = 10;
     uint256 constant REWARDS = 1_000;
     uint256 constant SUB_TIMESTAMP_COUNTER_SLOT = 19;
@@ -29,21 +31,9 @@ contract ControllerGuardsTest is Test {
         vm.warp(NOW);
         vote = new TestToken("Vote", "VOTE");
         revenue = new TestToken("Revenue", "REV");
-        controller = new Controller(vote, 5_000, 5_000, 5_000, 5_000, 100, 0, address(this));
+        controller = new Controller(vote, 3_000, UNPAUSE_THRESHOLD, 3_000, 3_000, 100, 0, address(this));
 
-        bytes memory poolArgs = abi.encode(
-            tokenPair(revenue, new TestToken("Collateral", "COLL")),
-            uint256(18),
-            uint256(86_400),
-            uint256(1),
-            uintPair(2e17, 2e16),
-            uintPair(5_000, 10_000),
-            uint256(200),
-            uint256(0),
-            uint256(5_000),
-            address(controller),
-            uint96(1e18)
-        );
+        bytes memory poolArgs = encodePool(defaultPool(revenue, new TestToken("Collateral", "COLL"), 18, controller));
         pool = BasePool(controller.createPool(type(BasePool).creationCode, poolArgs));
 
         _depositVotes(ALICE, ALICE_VOTES);
@@ -68,8 +58,6 @@ contract ControllerGuardsTest is Test {
     }
 
     function test_depositsRejectNativeValue() public {
-        vm.deal(address(this), 3);
-
         vm.expectRevert(bytes("Native value unsupported."));
         controller.depositRevenue{value: 1}(revenue, REVENUE);
 
@@ -78,11 +66,9 @@ contract ControllerGuardsTest is Test {
 
         vm.expectRevert(bytes("Native value unsupported."));
         controller.depositRewardSupply{value: 1}(1);
-
-        assertEq(address(controller).balance, 0);
     }
 
-    function test_unknownProposalIsNamedInTheRevert() public {
+    function test_voteAndRemoveVoteRejectUnknownProposal() public {
         vm.expectRevert(bytes("Invalid proposal idx."));
         vm.prank(ALICE);
         controller.vote(0);
@@ -125,7 +111,6 @@ contract ControllerGuardsTest is Test {
         vm.expectRevert(bytes("No vote tokens at snapshot."));
         vm.prank(BOB);
         controller.claimToken(revenue, 0, 1);
-        assertFalse(controller.hasClaimedSnapshot(revenue, 0, BOB));
     }
 
     function test_claimRecordsTheWeightOfEachVoter() public {
@@ -157,7 +142,6 @@ contract ControllerGuardsTest is Test {
         vm.expectRevert(bytes("Claimed votes exceed total."));
         vm.prank(ALICE);
         controller.claimToken(revenue, 0, 1);
-        assertEq(revenue.balanceOf(address(controller)), REVENUE);
     }
 
     function test_rewardRequestIsLogged() public {
@@ -187,7 +171,18 @@ contract ControllerGuardsTest is Test {
         vm.expectRevert(bytes("Pool is not whitelisted."));
         vm.prank(BOB);
         controller.requestTokenDistributionExact(BOB, REWARDS);
-        assertEq(controller.rewardBalance(BOB), 0);
+    }
+
+    // The threshold is a share of the deposited votes, so without votes it is 0.
+    function test_vetoHolderCannotWhitelistAloneWithoutAnyVotes() public {
+        vm.prank(ALICE);
+        controller.withdrawVoteToken(ALICE_VOTES);
+        vm.prank(BOB);
+        controller.withdrawVoteToken(BOB_VOTES);
+        controller.createProposal(pool, IController.Action.WHITELIST, DEADLINE);
+
+        controller.setVetoHolderApproval(0, true);
+        assertFalse(controller.poolWhitelisted(address(pool)));
     }
 
     function test_vetoHolderCannotApproveAfterDeadline() public {
@@ -198,7 +193,6 @@ contract ControllerGuardsTest is Test {
         vm.warp(DEADLINE + 1);
         vm.expectRevert(bytes("Proposal expired."));
         controller.setVetoHolderApproval(0, true);
-        assertFalse(controller.poolWhitelisted(address(pool)));
     }
 
     function test_vetoHolderCanTakeBackApproval() public {

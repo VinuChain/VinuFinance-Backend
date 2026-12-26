@@ -27,6 +27,21 @@ contract P1ApprovalToken is TestToken {
     }
 }
 
+contract P1OverchargingToken is TestToken {
+    bool private overcharges;
+
+    constructor() TestToken("P1 overcharging token", "P1O") {}
+
+    function setOvercharges(bool enabled) external {
+        overcharges = enabled;
+    }
+
+    function _transfer(address from, address to, uint256 amount) internal override {
+        super._transfer(from, to, amount);
+        if (overcharges) _burn(from, 1);
+    }
+}
+
 contract P1Controller is IController {
     bool public poolsWhitelisted = true;
     bool public failRevenue;
@@ -610,7 +625,7 @@ contract P1AccountingTest is Test {
         controller.setFailRevenue(false);
         vm.prank(LP2);
         // Permissionless retry does not depend on the original fee payer.
-        pool.flushPendingRevenue(IERC20(address(loan)), type(uint256).max);
+        assertEq(pool.flushPendingRevenue(IERC20(address(loan)), type(uint256).max), pending);
         assertEq(pool.pendingRevenue(IERC20(address(loan))), 0);
         assertEq(loan.balanceOf(address(controller)), pending);
         assertEq(loan.allowance(address(pool), address(controller)), 0);
@@ -643,6 +658,43 @@ contract P1AccountingTest is Test {
         pool.flushPendingRevenue(IERC20(address(loan)), type(uint256).max);
         assertEq(pool.pendingRevenue(IERC20(address(loan))), 0);
         assertEq(loan.balanceOf(address(pool)), 10_001);
+    }
+
+    // Fails the revenue deposit when the reserve of an emptied pool becomes revenue.
+    function _poolWithPendingRevenue(TestToken loan, P1Controller controller) internal returns (BasePool pool) {
+        pool = _poolWithController(loan, new ZeroDecimalTestToken("P1 collateral", "P1C"), controller);
+        loan.mintAndApprove(LP1, 20_002, address(pool));
+        vm.startPrank(LP1);
+        pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
+        controller.setFailRevenue(true);
+        vm.warp(block.timestamp + 121);
+        pool.removeLiquidity(LP1, uint128(pool.getCurrentLpShares(LP1)));
+        pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
+        vm.stopPrank();
+        controller.setFailRevenue(false);
+        assertEq(pool.pendingRevenue(loan), MIN_LIQUIDITY);
+    }
+
+    // A flush that costs the pool more than the pending revenue would take LP principal.
+    function test_revenueFlushRollsBackWhenItCostsMoreThanItsAmount() public {
+        P1OverchargingToken loan = new P1OverchargingToken();
+        BasePool pool = _poolWithPendingRevenue(loan, new P1Controller());
+
+        loan.setOvercharges(true);
+        assertEq(pool.flushPendingRevenue(loan, type(uint256).max), 0);
+        assertEq(pool.pendingRevenue(loan), MIN_LIQUIDITY);
+        assertEq(loan.balanceOf(address(pool)), 10_001 + MIN_LIQUIDITY);
+    }
+
+    function test_revenueFlushNeedsTheWholeAmountInThePool() public {
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        P1Controller controller = new P1Controller();
+        BasePool pool = _poolWithPendingRevenue(loan, controller);
+
+        controller.setPartialRevenue(true);
+        deal(address(loan), address(pool), MIN_LIQUIDITY - 1);
+        assertEq(pool.flushPendingRevenue(loan, type(uint256).max), 0);
+        assertEq(pool.pendingRevenue(loan), MIN_LIQUIDITY);
     }
 
     function test_partialRevenueFlushTracksActualTransferAndCanRecover() public {

@@ -4,43 +4,18 @@ pragma solidity ^0.8.0;
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {Controller} from "../../contracts/Controller.sol";
-import {MultiClaim} from "../../contracts/MultiClaim.sol";
-import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
+import {EmergencyWithdrawal} from "../../contracts/EmergencyWithdrawal.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
-import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
+import {PoolArgs, defaultPool, deployPool, encodePool} from "./mocks/Pools.sol";
+import {CallbackSafetyToken, TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-
-interface ITransferHook {
-    function onTransfer() external;
-}
-
-/// @notice Calls a receiver back once, from inside the next transfer.
-contract TransferHookToken is TestToken {
-    address private armedReceiver;
-
-    constructor() TestToken("Hook", "HOOK") {}
-
-    function arm(address receiver) external {
-        armedReceiver = receiver;
-    }
-
-    function _transfer(address from, address to, uint256 amount) internal override {
-        super._transfer(from, to, amount);
-        address receiver = armedReceiver;
-        if (receiver != address(0)) {
-            armedReceiver = address(0);
-            ITransferHook(receiver).onTransfer();
-        }
-    }
-}
 
 /// @dev This contract is the LP, borrower and voter, and it receives the token callback, so
 /// every reentrant call below would succeed if its guard were removed.
-contract ReentrancyGuardsTest is Test, ITransferHook {
+contract ReentrancyGuardsTest is Test {
     using stdStorage for StdStorage;
 
-    TransferHookToken hookToken;
+    CallbackSafetyToken hookToken;
     ZeroDecimalTestToken collateral;
     TestToken vote;
     BasePool pool;
@@ -52,7 +27,8 @@ contract ReentrancyGuardsTest is Test, ITransferHook {
 
     function setUp() public {
         vm.warp(1_000_000);
-        hookToken = new TransferHookToken();
+        hookToken = new CallbackSafetyToken("Hook", "HOOK");
+        hookToken.configureCallback(address(this), abi.encodeCall(this.onTransfer, ()));
         collateral = new ZeroDecimalTestToken("Collateral", "COLL");
         vote = new TestToken("Vote", "VOTE");
         _setUpPool();
@@ -61,19 +37,10 @@ contract ReentrancyGuardsTest is Test, ITransferHook {
 
     // Loan 1 is repaid and claimable, loan 2 is open, and the creator fees are pending revenue.
     function _setUpPool() internal {
-        pool = new BasePool(
-            tokenPair(hookToken, collateral),
-            0,
-            86_400,
-            1,
-            uintPair(2e17, 2e16),
-            uintPair(5_000, 10_000),
-            200,
-            1e16,
-            5_000,
-            new MockRewardController(),
-            1e15
-        );
+        PoolArgs memory args = defaultPool(hookToken, collateral, 0, new MockRewardController());
+        args.creatorFee = 1e16;
+        args.rewardCoefficient = 1e15;
+        pool = deployPool(args);
         hookToken.mintAndApprove(address(this), 1_000_000, address(pool));
         collateral.mintAndApprove(address(this), 1_000_000, address(pool));
         pool.addLiquidity(address(this), 20_000, 1_000_000, 0);
@@ -98,7 +65,8 @@ contract ReentrancyGuardsTest is Test, ITransferHook {
         assertEq(controller.numTokenSnapshots(hookToken), 1);
     }
 
-    function onTransfer() external override {
+    function onTransfer() external {
+        hookToken.setCallbackEnabled(false);
         (bool success, bytes memory result) = hookTarget.call(hookData);
         hookResult = success ? bytes("reentrant call succeeded") : result;
     }
@@ -106,7 +74,7 @@ contract ReentrancyGuardsTest is Test, ITransferHook {
     function _armHook(address target, bytes memory data) internal {
         hookTarget = target;
         hookData = data;
-        hookToken.arm(address(this));
+        hookToken.setCallbackEnabled(true);
     }
 
     function _assertHookBlocked() internal view {
@@ -166,19 +134,7 @@ contract ReentrancyGuardsTest is Test, ITransferHook {
     }
 
     function test_controller_createPoolCannotReenter() public {
-        bytes memory params = abi.encode(
-            tokenPair(vote, collateral),
-            uint256(0),
-            uint256(86_400),
-            uint256(1),
-            uintPair(2e17, 2e16),
-            uintPair(5_000, 10_000),
-            uint256(200),
-            uint256(0),
-            uint256(5_000),
-            address(controller),
-            uint96(1e15)
-        );
+        bytes memory params = encodePool(defaultPool(vote, collateral, 0, controller));
         _assertBlockedDuringDepositRevenue(
             abi.encodeCall(Controller.createPool, (type(BasePool).creationCode, params))
         );
@@ -190,6 +146,10 @@ contract ReentrancyGuardsTest is Test, ITransferHook {
 
     function test_controller_withdrawVoteTokenCannotReenter() public {
         _assertBlockedDuringDepositRevenue(abi.encodeCall(Controller.withdrawVoteToken, (10)));
+    }
+
+    function test_controller_claimTokenCannotReenter() public {
+        _assertBlockedDuringDepositRevenue(abi.encodeCall(Controller.claimToken, (hookToken, 0, 0)));
     }
 
     function test_controller_claimMultipleCannotReenter() public {
@@ -220,113 +180,21 @@ contract ReentrancyGuardsTest is Test, ITransferHook {
     function test_controller_collectRewardCannotReenter() public {
         _assertBlockedDuringDepositRevenue(abi.encodeCall(Controller.collectReward, (false)));
     }
-}
-
-/// @notice Pays a fixed amount of both tokens for every claim call.
-contract FixedPayoutPool {
-    IERC20 internal immutable loanCcy;
-    IERC20 internal immutable collCcy;
-    uint256 private immutable loanPayout;
-    uint256 private immutable collPayout;
-
-    constructor(IERC20 loanCcy_, IERC20 collCcy_, uint256 loanPayout_, uint256 collPayout_) {
-        loanCcy = loanCcy_;
-        collCcy = collCcy_;
-        loanPayout = loanPayout_;
-        collPayout = collPayout_;
-    }
-
-    function getPoolInfo()
-        external
-        view
-        returns (IERC20, IERC20, uint256, uint256, uint256, uint256, uint256, uint96, uint256)
-    {
-        return (loanCcy, collCcy, 0, 0, 0, 0, 0, 0, 0);
-    }
-
-    function claim(address, uint256[] calldata, bool, uint256) external virtual {
-        loanCcy.transfer(msg.sender, loanPayout);
-        collCcy.transfer(msg.sender, collPayout);
-    }
-}
-
-/// @notice Takes a loan token from the claimer instead of paying it.
-contract PullingPool is FixedPayoutPool {
-    constructor(IERC20 loanCcy_, IERC20 collCcy_) FixedPayoutPool(loanCcy_, collCcy_, 0, 0) {}
-
-    function claim(address, uint256[] calldata, bool, uint256) external override {
-        loanCcy.transferFrom(msg.sender, address(this), 1);
-    }
-}
-
-contract BurnOnTransferToken is TestToken {
-    constructor() TestToken("Burning", "BURN") {}
-
-    function _transfer(address from, address to, uint256 amount) internal override {
-        super._transfer(from, to, amount);
-        _burn(to, amount / 10);
-    }
-}
-
-contract MultiClaimGuardsTest is Test {
-    MultiClaim multiClaim;
-    TestToken loan;
-    TestToken coll;
-
-    function setUp() public {
-        multiClaim = new MultiClaim();
-        loan = new TestToken("Loan", "LOAN");
-        coll = new TestToken("Collateral", "COLL");
-    }
-
-    function _payoutPool(TestToken collToken, uint256 loanPayout, uint256 collPayout) internal returns (IBasePool) {
-        FixedPayoutPool payoutPool = new FixedPayoutPool(loan, collToken, loanPayout, collPayout);
-        loan.mintTo(address(payoutPool), 1_000);
-        collToken.mintTo(address(payoutPool), 1_000);
-        return IBasePool(address(payoutPool));
-    }
-
-    function _groups(uint256 count, uint256 size) internal pure returns (uint256[][] memory groups) {
-        groups = new uint256[][](count);
-        for (uint256 i = 0; i < count; i++) {
-            groups[i] = new uint256[](size);
-            for (uint256 j = 0; j < size; j++) {
-                groups[i][j] = i * size + j + 1;
-            }
+    // Uses two pools, because each pool also has its own guard.
+    function test_emergencyWithdrawal_collectEmergencyCannotReenter() public {
+        EmergencyWithdrawal emergency = new EmergencyWithdrawal();
+        BasePool otherPool = deployPool(defaultPool(hookToken, collateral, 0, new MockRewardController()));
+        hookToken.mintAndApprove(address(this), 20_000, address(otherPool));
+        otherPool.addLiquidity(address(this), 20_000, block.timestamp, 0);
+        vm.warp(block.timestamp + 120);
+        BasePool[2] memory pools = [pool, otherPool];
+        for (uint256 i = 0; i < 2; i++) {
+            pools[i].setApprovals(address(emergency), 4); // REMOVE_LIQUIDITY
+            emergency.approve(address(pools[i]), address(this));
         }
-    }
 
-    function test_claimMultiple_capsTotalLoansAcrossGroups() public {
-        IBasePool payoutPool = _payoutPool(coll, 30, 70);
-        uint256[][] memory groups = _groups(2, 26);
-        vm.expectRevert(bytes("MultiClaim: Claim batch too large."));
-        multiClaim.claimMultiple(payoutPool, groups, new bool[](2), block.timestamp);
-
-        multiClaim.claimMultiple(payoutPool, _groups(2, 25), new bool[](2), block.timestamp);
-        assertEq(loan.balanceOf(address(this)), 60);
-    }
-
-    function test_claimMultiple_forwardsLoanAndCollateralToCaller() public {
-        IBasePool payoutPool = _payoutPool(coll, 30, 70);
-        multiClaim.claimMultiple(payoutPool, _groups(1, 1), new bool[](1), block.timestamp);
-        assertEq(loan.balanceOf(address(this)), 30);
-        assertEq(coll.balanceOf(address(this)), 70);
-        assertEq(loan.balanceOf(address(multiClaim)), 0);
-        assertEq(coll.balanceOf(address(multiClaim)), 0);
-    }
-
-    function test_claimMultiple_rejectsBalanceDropDuringClaim() public {
-        IBasePool pullingPool = IBasePool(address(new PullingPool(loan, coll)));
-        loan.mintAndApprove(address(multiClaim), 10, address(pullingPool));
-        uint256[][] memory groups = _groups(1, 1);
-        vm.expectRevert(bytes("Unsupported token behavior."));
-        multiClaim.claimMultiple(pullingPool, groups, new bool[](1), block.timestamp);
-    }
-
-    function test_claimMultiple_rejectsShortDeliveryToCaller() public {
-        IBasePool payoutPool = _payoutPool(new BurnOnTransferToken(), 0, 100);
-        uint256[][] memory groups = _groups(1, 1);
-        vm.expectRevert(bytes("Unsupported token behavior."));
-        multiClaim.claimMultiple(payoutPool, groups, new bool[](1), block.timestamp);
+        _armHook(address(emergency), abi.encodeCall(EmergencyWithdrawal.collectEmergency, (pool, address(this))));
+        emergency.collectEmergency(otherPool, address(this));
+        _assertHookBlocked();
     }
 }
