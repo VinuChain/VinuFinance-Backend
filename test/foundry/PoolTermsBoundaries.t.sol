@@ -199,7 +199,7 @@ contract PoolTermsBoundariesTest is Test {
         pool.setApprovals(OTHER, 0x0f);
     }
 
-    // The first LP's exit and the late deposit raise the value of the small LP's 6 shares above its deposit of 31.
+    // The first LP's partial withdrawal and the late deposit raise the value of the small LP's 6 shares above its deposit of 31.
     function test_rewardTrackerStopsAtZeroWhileSharesRemain() public {
         BasePool pool = _fund(_args(), 5_002);
         loan.mintAndApprove(SMALL_LP, 31, address(pool));
