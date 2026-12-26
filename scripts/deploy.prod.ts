@@ -27,7 +27,7 @@
  * Optional env:
  *   VINUCHAIN_RPC_URL (defaults to the public RPC)
  *   COLL_TOKEN_DECIMALS (a check: must equal the token's on-chain decimals)
- *   The other pool and governance params have production-safe defaults below.
+ *   Review the defaults below, especially REWARD_COEFFICIENT for the loan token.
  */
 import { BigNumber } from "@ethersproject/bignumber"
 import * as fs from "fs"
@@ -166,10 +166,6 @@ async function main() {
     // Optional; if set, it must equal the on-chain decimals.
     const COLL_TOKEN_DECIMALS_OVERRIDE = envIntOr("COLL_TOKEN_DECIMALS", undefined)
 
-    // ---- decimal-INDEPENDENT policy params (safe production defaults; override via env) ----
-    // These are pure policy: a duration, BASE=1e18 rate/fee fractions, and a reward
-    // coefficient. They do NOT depend on the loan token's decimals, so a baked
-    // default is safe.
     // loan tenor in seconds; default 30 days. BasePool enforces >= MIN_TENOR (1 day).
     const LOAN_TENOR = envIntOr("LOAN_TENOR", 2592000)
     // interest rate params, BASE-denominated. r1 must be > r2 (BasePool requires r1 > r2 > 0).
@@ -177,7 +173,8 @@ async function main() {
     const R2 = envBaseOr("R2", MONE.mul(2).div(100).toString()) // 2%
     // creatorFee, BASE-denominated. BasePool caps at MAX_FEE (300bps = 0.03 * 1e18).
     const CREATOR_FEE = envBaseOr("CREATOR_FEE", MONE.mul(1).div(100).toString()) // 1%
-    // rewardCoefficient, BASE-denominated (uint96). Default 1.0 * 1e18.
+    // Rewards accrue on raw loan units. Check the rate against the loan token's
+    // decimals before using the default of 1.0 (scaled by 1e18 into a uint96).
     const REWARD_COEFFICIENT = envBaseOr("REWARD_COEFFICIENT", MONE.toString())
 
     // ---- decimal-DEPENDENT economic params (REQUIRED, NO defaults) ----
@@ -214,10 +211,9 @@ async function main() {
     const SNAPSHOT_TOKEN_EVERY = envIntOr("SNAPSHOT_TOKEN_EVERY", 86400) // 1 day
     const CONTROLLER_LOCK_PERIOD = envIntOr("CONTROLLER_LOCK_PERIOD", 604800) // 7 days
 
-    // ---- PRE-FLIGHT validation (fail fast: NO on-chain tx until everything is valid) ----
-    // This single block runs BEFORE the first `.deploy()` so a bad param can never
-    // leave an orphan Controller on-chain. The checks cover every constructor
-    // `require` on these settings, plus ABI ranges, token reads and the deployer balance.
+    // Validate before deploying the Controller. Pool creation is a separate
+    // transaction and can still fail if, for example, its block timestamp
+    // plus LOAN_TENOR exceeds the uint32 expiry limit.
 
     // -- BasePool constructor requires --
     // _tokens[0] != _tokens[1] — addresses must differ.

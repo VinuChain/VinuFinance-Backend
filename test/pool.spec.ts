@@ -60,7 +60,8 @@ const DEWHITELIST_THRESHOLD = 7000 // 70%
 const CONTROLLER_LOCK_PERIOD = 10
 // Reward coefficient for the core suite. Defaults to '0' (the historical value
 // the inherited MYSO core suite was written against; see audit finding T1).
-// Override via REWARD_COEFFICIENT env var, e.g. REWARD_COEFFICIENT=1000000000000000
+// Tests expect a raw integer here. Override any deployment decimal from .env.
+// For example, set REWARD_COEFFICIENT=1000000000000000
 // (1e15). The suite's own equality assertions reference this same constant. Few of
 // the pools that use it request a reward even then: they get their first liquidity
 // at time 0, and BasePool counts no reward time from there (#47).
@@ -77,7 +78,7 @@ const createPoolThroughController = async (overrides: {
     minLiquidity?: string | number
     rewardCoefficient?: string
 } = {}) => {
-    const { collateralToken = COLL_CCY_TOKEN, ...params } = overrides
+    const { collateralToken, ...params } = { collateralToken: COLL_CCY_TOKEN, ...overrides }
     const encodedParams = encodePoolCreationParams(contractBlueprint, {
         tokens: [LOAN_CCY_TOKEN, collateralToken],
         collTokenDecimals: DECIMALS,
