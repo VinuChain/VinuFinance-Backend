@@ -5,7 +5,7 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
-import {uintPair} from "./mocks/Pairs.sol";
+import {oneUint, uintPair} from "./mocks/Pairs.sol";
 import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 
@@ -36,7 +36,6 @@ contract PoolBorrowGuardsTest is Test {
         loan.mintAndApprove(LP2, 1_000_000, address(pool));
         loan.mintAndApprove(BORROWER, 1_000_000, address(pool));
         collateral.mintAndApprove(BORROWER, 1_000_000, address(pool));
-        vm.deal(BORROWER, 1 ether);
         _add(LP1);
         _add(LP2);
         vm.warp(block.timestamp + 1);
@@ -57,6 +56,7 @@ contract PoolBorrowGuardsTest is Test {
     }
 
     function test_borrowAndRepayRejectNativeValue() public {
+        vm.deal(BORROWER, 2);
         vm.expectRevert(bytes("Native value unsupported."));
         vm.prank(BORROWER);
         pool.borrow{value: 1}(BORROWER, COLLATERAL, 0, type(uint128).max, type(uint256).max, 0);
@@ -203,10 +203,8 @@ contract PoolBorrowGuardsTest is Test {
     }
 
     function _claim(uint256 loanIdx) internal {
-        uint256[] memory loanIdxs = new uint256[](1);
-        loanIdxs[0] = loanIdx;
         vm.prank(LP1);
-        pool.claim(LP1, loanIdxs, false, type(uint256).max);
+        pool.claim(LP1, oneUint(loanIdx), false, type(uint256).max);
     }
 
     function _repaymentPart(uint256 loanIdx, uint256 shares) internal view returns (uint256) {

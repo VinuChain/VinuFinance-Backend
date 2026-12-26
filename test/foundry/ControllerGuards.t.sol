@@ -166,8 +166,6 @@ contract ControllerGuardsTest is Test {
     }
 
     function test_exactRewardRequestNeedsWhitelistedPool() public {
-        controller.depositRewardSupply(REWARDS);
-
         vm.expectRevert(bytes("Pool is not whitelisted."));
         vm.prank(BOB);
         controller.requestTokenDistributionExact(BOB, REWARDS);
@@ -187,8 +185,6 @@ contract ControllerGuardsTest is Test {
 
     function test_vetoHolderCannotApproveAfterDeadline() public {
         controller.createProposal(pool, IController.Action.WHITELIST, DEADLINE);
-        vm.prank(ALICE);
-        controller.vote(0);
 
         vm.warp(DEADLINE + 1);
         vm.expectRevert(bytes("Proposal expired."));

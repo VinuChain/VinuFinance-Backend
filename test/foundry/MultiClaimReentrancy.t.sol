@@ -4,7 +4,7 @@ pragma solidity ^0.8.0;
 import "forge-std/Test.sol";
 import {MultiClaim} from "../../contracts/MultiClaim.sol";
 import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
-import {uintPair} from "./mocks/Pairs.sol";
+import {oneUint, uintPair} from "./mocks/Pairs.sol";
 import {PoolInfoStub} from "./mocks/PoolInfoStub.sol";
 import {RecipientFeeSafetyToken, TestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -45,8 +45,7 @@ contract ReentrantPoolStub is PoolInfoStub {
 
     function claim(address, uint256[] calldata, bool, uint256) external {
         uint256[][] memory idxs = new uint256[][](1);
-        idxs[0] = new uint256[](1);
-        idxs[0][0] = 1;
+        idxs[0] = oneUint(1);
         multiClaim.claimMultiple(IBasePool(address(this)), idxs, new bool[](1), block.timestamp);
     }
 }
@@ -64,8 +63,7 @@ contract MultiClaimReentrancyTest is Test {
     }
     function test_claimMultiple_blocks_reentrancy() public {
         uint256[][] memory idxs = new uint256[][](1);
-        idxs[0] = new uint256[](1);
-        idxs[0][0] = 1;
+        idxs[0] = oneUint(1);
         bool[] memory reinvest = new bool[](1);
         vm.expectRevert(bytes("ReentrancyGuard: reentrant call"));
         multiClaim.claimMultiple(IBasePool(address(stub)), idxs, reinvest, block.timestamp);
@@ -73,10 +71,8 @@ contract MultiClaimReentrancyTest is Test {
 
     function test_claimMultiple_rejectsCrossGroupGapBeforePoolClaim() public {
         uint256[][] memory idxs = new uint256[][](2);
-        idxs[0] = new uint256[](1);
-        idxs[0][0] = 1;
-        idxs[1] = new uint256[](1);
-        idxs[1][0] = 3;
+        idxs[0] = oneUint(1);
+        idxs[1] = oneUint(3);
         bool[] memory reinvest = new bool[](2);
         vm.expectRevert(bytes("MultiClaim: Non-consecutive loan indices."));
         multiClaim.claimMultiple(IBasePool(address(stub)), idxs, reinvest, block.timestamp);

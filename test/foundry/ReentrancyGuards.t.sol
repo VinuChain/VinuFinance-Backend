@@ -6,6 +6,7 @@ import {BasePool} from "../../contracts/BasePool.sol";
 import {Controller} from "../../contracts/Controller.sol";
 import {EmergencyWithdrawal} from "../../contracts/EmergencyWithdrawal.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {oneUint} from "./mocks/Pairs.sol";
 import {PoolArgs, defaultPool, deployPool, encodePool} from "./mocks/Pools.sol";
 import {CallbackSafetyToken, TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -114,10 +115,8 @@ contract ReentrancyGuardsTest is Test {
     }
 
     function test_pool_claimCannotReenter() public {
-        uint256[] memory loanIdxs = new uint256[](1);
-        loanIdxs[0] = 1;
         _assertBlockedDuringAddLiquidity(
-            abi.encodeCall(BasePool.claim, (address(this), loanIdxs, false, block.timestamp))
+            abi.encodeCall(BasePool.claim, (address(this), oneUint(1), false, block.timestamp))
         );
     }
 
@@ -155,7 +154,7 @@ contract ReentrancyGuardsTest is Test {
     function test_controller_claimMultipleCannotReenter() public {
         IERC20[] memory tokens = new IERC20[](1);
         tokens[0] = hookToken;
-        uint256[] memory firstSnapshot = new uint256[](1);
+        uint256[] memory firstSnapshot = oneUint(0);
         _assertBlockedDuringDepositRevenue(
             abi.encodeCall(Controller.claimMultiple, (tokens, firstSnapshot, firstSnapshot))
         );
@@ -180,6 +179,7 @@ contract ReentrancyGuardsTest is Test {
     function test_controller_collectRewardCannotReenter() public {
         _assertBlockedDuringDepositRevenue(abi.encodeCall(Controller.collectReward, (false)));
     }
+
     // Uses two pools, because each pool also has its own guard.
     function test_emergencyWithdrawal_collectEmergencyCannotReenter() public {
         EmergencyWithdrawal emergency = new EmergencyWithdrawal();

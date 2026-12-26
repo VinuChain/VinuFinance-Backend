@@ -3,10 +3,9 @@ pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
-import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
 import {RewardInvariantHandler} from "./RewardInvariant.handler.sol";
-import {tokenPair, uintPair} from "./mocks/Pairs.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 
 /**
@@ -26,23 +25,6 @@ contract RewardInvariantTest is Test {
     ZeroDecimalTestToken collCcy;
     RewardInvariantHandler handler;
 
-    // Mirror test/pool.spec.ts constants.
-    uint256 constant LOAN_TENOR = 86400;
-    uint256 constant MAX_LOAN_PER_COLL = 1;
-    uint256 constant LIQUIDITY_BND_1 = 5000;
-    uint256 constant LIQUIDITY_BND_2 = 10000;
-    uint256 constant MIN_LOAN = 200;
-    uint256 constant DECIMALS = 0;
-    uint256 constant MIN_LIQUIDITY = 5000;
-    uint256 constant CREATOR_FEE = 8;
-    // Non-zero reward coefficient (BASE = 1e18). 1e15 = 0.001 reward units per
-    // (liquidity * second). Chosen to keep amounts meaningful but not exhaust
-    // a large supply in a single op.
-    uint96 constant REWARD_COEFFICIENT = 1e15;
-    // r1 = 0.2 * BASE, r2 = 0.02 * BASE (matches spec R1/R2).
-    uint256 constant R1 = 2 * 1e17;
-    uint256 constant R2 = 2 * 1e16;
-
     function setUp() public {
         // Start at a non-trivial, uint32-safe timestamp.
         vm.warp(1_000_000);
@@ -54,19 +36,12 @@ contract RewardInvariantTest is Test {
         // saturating clamp in requestTokenDistribution is rarely hit.
         controller.setRewardSupply(type(uint128).max);
 
-        pool = new BasePool(
-            tokenPair(loanCcy, collCcy),
-            DECIMALS,
-            LOAN_TENOR,
-            MAX_LOAN_PER_COLL,
-            uintPair(R1, R2),
-            uintPair(LIQUIDITY_BND_1, LIQUIDITY_BND_2),
-            MIN_LOAN,
-            CREATOR_FEE,
-            MIN_LIQUIDITY,
-            IController(address(controller)),
-            REWARD_COEFFICIENT
-        );
+        // The pool of test/pool.spec.ts. The coefficient pays 0.001 reward units per liquidity and
+        // second, so amounts are meaningful without one step using up the supply.
+        PoolArgs memory args = defaultPool(loanCcy, collCcy, 0, controller);
+        args.creatorFee = 8;
+        args.rewardCoefficient = 1e15;
+        pool = deployPool(args);
 
         address[] memory lps = new address[](3);
         address[] memory borrowers = new address[](2);

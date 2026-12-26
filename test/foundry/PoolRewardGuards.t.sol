@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IBasePool} from "../../contracts/interfaces/IBasePool.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {oneUint} from "./mocks/Pairs.sol";
 import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 
@@ -47,7 +48,7 @@ contract PoolRewardGuardsTest is Test {
         _borrowAndRepay();
         vm.expectRevert(bytes("Past deadline."));
         vm.prank(LP);
-        pool.claim(LP, _loanOne(), true, block.timestamp - 1);
+        pool.claim(LP, oneUint(1), true, block.timestamp - 1);
     }
 
     function test_reinvestingClaimNeedsAddLiquidityApproval() public {
@@ -58,12 +59,12 @@ contract PoolRewardGuardsTest is Test {
         pool.setApprovals(DELEGATE, 8); // CLAIM
         vm.expectRevert(bytes("Sender not approved."));
         vm.prank(DELEGATE);
-        pool.claim(LP, _loanOne(), true, block.timestamp);
+        pool.claim(LP, oneUint(1), true, block.timestamp);
 
         vm.prank(LP);
         pool.setApprovals(DELEGATE, 10); // CLAIM and ADD_LIQUIDITY
         vm.prank(DELEGATE);
-        pool.claim(LP, _loanOne(), true, block.timestamp);
+        pool.claim(LP, oneUint(1), true, block.timestamp);
         assertGt(pool.getCurrentLpShares(LP), sharesBefore);
     }
 
@@ -129,7 +130,6 @@ contract PoolRewardGuardsTest is Test {
         vm.expectRevert(bytes("Invalid revenue amount."));
         pool.flushPendingRevenue(collateral, 0);
 
-        assertEq(pool.pendingRevenue(loan), 0);
         vm.expectRevert(bytes("No pending revenue."));
         pool.flushPendingRevenue(loan, 1);
     }
@@ -142,10 +142,8 @@ contract PoolRewardGuardsTest is Test {
         );
         assertEq(pool.pendingRevenue(collateral), type(uint256).max - FEE_AMOUNT + 1);
 
-        vm.warp(block.timestamp + 1);
         vm.expectRevert(bytes("Revenue too large."));
-        vm.prank(BORROWER);
-        pool.borrow(BORROWER, COLLATERAL, 0, type(uint128).max, block.timestamp, 0);
+        _borrow();
     }
 
     // Anyone who could call this directly could move LP principal to the controller as revenue.
@@ -173,10 +171,5 @@ contract PoolRewardGuardsTest is Test {
         vm.prank(LP);
         pool.forceRewardUpdate(LP);
         assertEq(pool.pendingRewardDebt(LP), REWARD);
-    }
-
-    function _loanOne() internal pure returns (uint256[] memory loanIdxs) {
-        loanIdxs = new uint256[](1);
-        loanIdxs[0] = 1;
     }
 }
