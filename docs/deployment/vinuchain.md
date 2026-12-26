@@ -198,10 +198,18 @@ run `yarn test:deployment`.
      `LIQUIDITY_BND_2`, `MIN_LOAN`, `MIN_LIQUIDITY`) — these are
      loan-token-decimal-dependent and have **NO defaults**; the script aborts if
      any is unset (see the Decimals sanity check below).
-   - Optional decimal-INDEPENDENT policy/governance params (`LOAN_TENOR`,
-     `R1`/`R2`, `CREATOR_FEE`, `REWARD_COEFFICIENT`, `COLL_TOKEN_DECIMALS`, the
-     four `*_THRESHOLD`s, `SNAPSHOT_TOKEN_EVERY`, `CONTROLLER_LOCK_PERIOD`) —
-     production-safe defaults are baked in; override only deliberately.
+   - Review the defaults for `LOAN_TENOR`, `R1`, `R2`, `CREATOR_FEE`, the four
+     `*_THRESHOLD`s, `SNAPSHOT_TOKEN_EVERY` and `CONTROLLER_LOCK_PERIOD`.
+   - Choose `REWARD_COEFFICIENT` for the loan token's decimals. The deploy script
+     scales this decimal by `10^18`. At the default `1.0`, one whole loan token
+     held for one second in a whitelisted pool requests one raw vote-token unit
+     per raw loan-token unit. With an 18-decimal vote token, that is `10^-12`
+     vote tokens for a 6-decimal loan token or `1` for an 18-decimal loan token,
+     before the reward supply cap. The core Hardhat tests read the same variable
+     as a raw integer. Override it for tests, for example with
+     `REWARD_COEFFICIENT=1000000000000000 npm test` in a POSIX shell.
+   - `COLL_TOKEN_DECIMALS` — optional check. The script reads the collateral
+     token's `decimals()` itself and refuses to run if this is set to anything else.
 2. **Decimals sanity check** (do this BEFORE filling in the economic params): the
    five required economic params are denominated in the LOAN TOKEN's raw base
    units, so each must be recomputed for the loan token's decimals. Confirm the

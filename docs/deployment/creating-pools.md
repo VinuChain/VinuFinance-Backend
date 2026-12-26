@@ -155,15 +155,10 @@ The minimum liquidity ensures LP shares can be minted based on 1/1000th discreti
 
 #### Reward Coefficient
 
-Higher coefficients = more LP rewards (if pool is whitelisted):
-
-```javascript
-// Standard reward coefficient
-const rewardCoefficient = BASE;  // 1x rewards
-
-// Premium pool with 2x rewards
-const rewardCoefficient = BASE.mul(2);  // 2x rewards
-```
+Choose the coefficient for the loan token's decimals. In a whitelisted pool,
+`10^18` requests one raw vote-token unit per raw loan-token unit per second.
+With 6-decimal USDT and an 18-decimal vote token, that is `10^-12` vote tokens
+per USDT per second. The Controller can credit only the available reward supply.
 
 ## Complete Example
 
@@ -196,7 +191,7 @@ const config = {
 
     // Governance
     controller: "0x...",
-    rewardCoefficient: ethers.utils.parseUnits("1", 18)  // 1x
+    rewardCoefficient: ethers.utils.parseUnits("1", 18)  // Example only, 10^-12 vote tokens per USDT per second
 };
 ```
 
@@ -209,10 +204,7 @@ async function deployPool(config) {
     // then records construction provenance before governance can whitelist it.
     const controller = await ethers.getContractAt("Controller", config.controller);
     const BasePool = await ethers.getContractFactory("BasePool");
-    const encoded = ethers.utils.defaultAbiCoder.encode([
-        "address[]", "uint256", "uint256", "uint256", "uint256[]", "uint256[]",
-        "uint256", "uint256", "uint256", "address", "uint96",
-    ], [
+    const encoded = BasePool.interface.encodeDeploy([
         config.tokens, config.collTokenDecimals, config.loanTenor,
         config.maxLoanPerColl, config.rs, config.liquidityBnds, config.minLoan,
         config.creatorFee, config.minLiquidity, controller.address, config.rewardCoefficient,

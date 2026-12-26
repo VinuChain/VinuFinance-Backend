@@ -2,6 +2,7 @@ import { BigNumber } from "@ethersproject/bignumber"
 import { time } from "@nomicfoundation/hardhat-network-helpers"
 import chai from "chai"
 import hre, { ethers } from "hardhat"
+import { encodePoolCreationParams } from "../scripts/pool_params"
 
 const { expect } = chai
 
@@ -23,48 +24,6 @@ const COLLATERAL = ethers.utils.parseUnits("4", COLLATERAL_DECIMALS)
 
 function expectBigNumber(actual: any, expected: BigNumber | string | number) {
     expect(actual.toString()).to.equal(BigNumber.from(expected).toString())
-}
-
-const POOL_CONSTRUCTOR_ARGS_ABI = [
-    'address[]',
-    'uint256',
-    'uint256',
-    'uint256',
-    'uint256[]',
-    'uint256[]',
-    'uint256',
-    'uint256',
-    'uint256',
-    'address',
-    'uint96',
-]
-
-function encodePoolCreationParams(values: {
-    tokens: string[]
-    collTokenDecimals: number
-    loanTenor: number
-    maxLoanPerColl: BigNumber
-    rs: BigNumber[]
-    liquidityBnds: BigNumber[]
-    minLoan: BigNumber
-    creatorFee: BigNumber
-    minLiquidity: BigNumber
-    poolController: string
-    rewardCoefficient: BigNumber
-}) {
-    return ethers.utils.defaultAbiCoder.encode(POOL_CONSTRUCTOR_ARGS_ABI, [
-        values.tokens,
-        values.collTokenDecimals,
-        values.loanTenor,
-        values.maxLoanPerColl,
-        values.rs,
-        values.liquidityBnds,
-        values.minLoan,
-        values.creatorFee,
-        values.minLiquidity,
-        values.poolController,
-        values.rewardCoefficient,
-    ])
 }
 
 describe("production deployment rehearsal", function () {
@@ -105,7 +64,7 @@ describe("production deployment rehearsal", function () {
 
         // Keep this explicit and below EIP-7825's 2^24 cap. Production uses
         // ~5m gas; the larger ceiling also admits coverage instrumentation.
-        const poolCreationTx = await controller.createPool(BasePool.bytecode, encodePoolCreationParams({
+        const poolCreationTx = await controller.createPool(BasePool.bytecode, encodePoolCreationParams(BasePool, {
             tokens: [loanToken.address, collateralToken.address],
             collTokenDecimals: COLLATERAL_DECIMALS,
             loanTenor: LOAN_TENOR,

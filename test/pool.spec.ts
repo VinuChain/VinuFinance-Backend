@@ -6,6 +6,7 @@ import type { Contract, ContractFactory } from "ethers";
 
 import hre from 'hardhat'
 import { ethers } from "hardhat"
+import { encodePoolCreationParams } from "../scripts/pool_params"
 
 chai.use(chaiAsPromised);
 const expect = chai.expect
@@ -59,25 +60,12 @@ const DEWHITELIST_THRESHOLD = 7000 // 70%
 const CONTROLLER_LOCK_PERIOD = 10
 // Reward coefficient for the core suite. Defaults to '0' (the historical value
 // the inherited MYSO core suite was written against; see audit finding T1).
-// Override via REWARD_COEFFICIENT env var, e.g. REWARD_COEFFICIENT=1000000000000000
+// Tests expect a raw integer here. Override any deployment decimal from .env.
+// For example, set REWARD_COEFFICIENT=1000000000000000
 // (1e15). The suite's own equality assertions reference this same constant. Few of
 // the pools that use it request a reward even then: they get their first liquidity
 // at time 0, and BasePool counts no reward time from there (#47).
 const REWARD_COEFFICIENT = process.env.REWARD_COEFFICIENT ?? '0'
-
-const POOL_CONSTRUCTOR_ARGS_ABI = [
-    'address[]',
-    'uint256',
-    'uint256',
-    'uint256',
-    'uint256[]',
-    'uint256[]',
-    'uint256',
-    'uint256',
-    'uint256',
-    'address',
-    'uint96',
-]
 
 const createPoolThroughController = async (overrides: {
     collateralToken?: string
@@ -90,9 +78,9 @@ const createPoolThroughController = async (overrides: {
     minLiquidity?: string | number
     rewardCoefficient?: string
 } = {}) => {
-    const params = {
-        loanToken: LOAN_CCY_TOKEN,
-        collateralToken: COLL_CCY_TOKEN,
+    const { collateralToken, ...params } = { collateralToken: COLL_CCY_TOKEN, ...overrides }
+    const encodedParams = encodePoolCreationParams(contractBlueprint, {
+        tokens: [LOAN_CCY_TOKEN, collateralToken],
         collTokenDecimals: DECIMALS,
         loanTenor: LOAN_TENOR,
         maxLoanPerColl: MAX_LOAN_PER_COLL,
@@ -103,21 +91,8 @@ const createPoolThroughController = async (overrides: {
         minLiquidity: MIN_LIQUIDITY,
         poolController: controllerContract.address,
         rewardCoefficient: REWARD_COEFFICIENT,
-        ...overrides,
-    }
-    const encodedParams = ethers.utils.defaultAbiCoder.encode(POOL_CONSTRUCTOR_ARGS_ABI, [
-        [params.loanToken, params.collateralToken],
-        params.collTokenDecimals,
-        params.loanTenor,
-        params.maxLoanPerColl,
-        params.rs,
-        params.liquidityBnds,
-        params.minLoan,
-        params.creatorFee,
-        params.minLiquidity,
-        params.poolController,
-        params.rewardCoefficient,
-    ])
+        ...params,
+    })
     // Production uses ~5m gas; this explicit ceiling stays below EIP-7825's
     // 2^24 cap while also admitting coverage instrumentation.
     const tx = await controllerContract.createPool(contractBlueprint.bytecode, encodedParams, { gasLimit: 16_000_000 })
