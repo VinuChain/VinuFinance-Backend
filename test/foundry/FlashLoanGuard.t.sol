@@ -5,8 +5,8 @@ import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {tokenPair, uintPair} from "./mocks/Pairs.sol";
 import {TestToken} from "./mocks/TestTokens.sol";
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /**
  * @title Forwarder
@@ -14,20 +14,17 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  *         differs from msg.sender (this contract). The pool's flash-loan guard is
  *         keyed by tx.origin, so faithfully exercising it requires
  *         tx.origin != msg.sender — which Foundry does NOT give by default
- *         (vm.prank sets only msg.sender unless vm.startPrank(origin, origin) is used).
+ *         (vm.prank(sender) sets only msg.sender; the two-argument form sets tx.origin too).
  *
  * The Forwarder is the LP/borrower of record (_onBehalfOf == address(this)); it
- * holds the loan/collateral tokens and grants the pool allowance, because
+ * needs the loan/collateral tokens and a pool allowance (see setUp), because
  * addLiquidity/borrow pull funds from msg.sender (== this contract).
  */
 contract Forwarder {
     BasePool public immutable pool;
 
-    constructor(BasePool _pool, IERC20 _loanCcy, IERC20 _collCcy) {
+    constructor(BasePool _pool) {
         pool = _pool;
-        // Pre-approve the pool to pull both currencies from this contract.
-        _loanCcy.approve(address(_pool), type(uint256).max);
-        _collCcy.approve(address(_pool), type(uint256).max);
     }
 
     function addLiquidity(uint128 amount, uint256 deadline) external {
@@ -108,23 +105,13 @@ contract FlashLoanGuardTest is Test {
         controller = new MockRewardController();
         controller.setRewardSupply(type(uint128).max);
 
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loanCcy));
-        tokens[1] = IERC20(address(collCcy));
-        uint256[] memory rs = new uint256[](2);
-        rs[0] = R1;
-        rs[1] = R2;
-        uint256[] memory bnds = new uint256[](2);
-        bnds[0] = LIQUIDITY_BND_1;
-        bnds[1] = LIQUIDITY_BND_2;
-
         pool = new BasePool(
-            tokens,
+            tokenPair(loanCcy, collCcy),
             DECIMALS,
             LOAN_TENOR,
             MAX_LOAN_PER_COLL,
-            rs,
-            bnds,
+            uintPair(R1, R2),
+            uintPair(LIQUIDITY_BND_1, LIQUIDITY_BND_2),
             MIN_LOAN,
             CREATOR_FEE,
             MIN_LIQUIDITY,
@@ -132,22 +119,18 @@ contract FlashLoanGuardTest is Test {
             REWARD_COEFFICIENT
         );
 
-        fwd = new Forwarder(pool, IERC20(address(loanCcy)), IERC20(address(collCcy)));
+        fwd = new Forwarder(pool);
 
-        // The forwarder is msg.sender for its pool calls, so it must hold the tokens.
-        // Its constructor sets the allowance.
-        loanCcy.mintTo(address(fwd), type(uint128).max);
-        collCcy.mintTo(address(fwd), type(uint128).max);
+        // The forwarder is msg.sender for its pool calls, so it must hold the tokens
+        // and approve the pool.
+        loanCcy.mintAndApprove(address(fwd), type(uint128).max, address(pool));
+        collCcy.mintAndApprove(address(fwd), type(uint128).max, address(pool));
 
         // Fund the EOA directly too: test B has the EOA call the pool itself (no
         // forwarder), so the EOA must hold the tokens and approve the pool. This is
         // the REALISTIC normal-user case where _onBehalfOf == msg.sender == tx.origin.
-        loanCcy.mintTo(EOA, type(uint128).max);
-        collCcy.mintTo(EOA, type(uint128).max);
-        vm.startPrank(EOA, EOA);
-        loanCcy.approve(address(pool), type(uint256).max);
-        collCcy.approve(address(pool), type(uint256).max);
-        vm.stopPrank();
+        loanCcy.mintAndApprove(EOA, type(uint128).max, address(pool));
+        collCcy.mintAndApprove(EOA, type(uint128).max, address(pool));
 
         // HELPER approves the EOA to addLiquidity on its behalf (ApprovalTypes index 1
         // = ADD_LIQUIDITY => bit 1<<1 = 2). The EOA's loanCcy allowance (above) funds
@@ -211,9 +194,8 @@ contract FlashLoanGuardTest is Test {
      */
     function test_B_sameBlock_freshAddOnBehalf_removeOwnAged_borrow_still_reverts() public {
         // Seed an AGED position in the EOA's OWN name (EOA calls the pool directly).
-        vm.startPrank(EOA, EOA);
+        vm.prank(EOA, EOA);
         pool.addLiquidity(EOA, LIQUIDITY, block.timestamp, 0);
-        vm.stopPrank();
 
         // Advance well past MIN_LPING_PERIOD so the EOA's aged position is removable
         // and the aged add's guard entry has naturally expired.

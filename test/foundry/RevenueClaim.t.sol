@@ -42,12 +42,8 @@ contract RevenueClaimTest is Test {
             100, 10,
             address(this)
         );
-        revenueToken.mintTo(alice, 1_000_000);
-        voteToken.mintTo(alice, 1_000_000);
-        vm.startPrank(alice);
-        revenueToken.approve(address(controller), type(uint256).max);
-        voteToken.approve(address(controller), type(uint256).max);
-        vm.stopPrank();
+        revenueToken.mintAndApprove(alice, 1_000_000, address(controller));
+        voteToken.mintAndApprove(alice, 1_000_000, address(controller));
     }
 
     function _accountedRevenue() internal view returns (uint256 acct) {
@@ -88,10 +84,9 @@ contract RevenueClaimTest is Test {
 
     function test_feeOnTransferRevenueIsRejected() public {
         FeeOnTransferToken feeToken = new FeeOnTransferToken();
-        feeToken.mintTo(alice, 1_000);
+        feeToken.mintAndApprove(alice, 1_000, address(controller));
 
         vm.startPrank(alice);
-        feeToken.approve(address(controller), type(uint256).max);
         controller.depositVoteToken(1_000_000); // account snapshot 0, balance > 0
         vm.expectRevert(bytes("Unsupported token behavior."));
         controller.depositRevenue(IERC20(address(feeToken)), 100); // first token snapshot

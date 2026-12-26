@@ -84,7 +84,10 @@ Adds liquidity to the pool.
 - Mints LP shares to `_onBehalfOf`
 - Updates reward tracking
 - Sets earliest removal time
-- Requires the pool to be currently whitelisted by its Controller
+
+**Reverts if:**
+- Pool is not currently whitelisted by its Controller
+- Pool is paused
 
 **Example:**
 
@@ -224,7 +227,7 @@ Claims LP's share from settled loans. The tokens go to the caller.
 | `_deadline` | `uint256` | Deadline (only used if reinvesting) |
 
 **Reverts if:**
-- Reinvestment is requested while the pool is not currently whitelisted
+- Reinvestment is requested while the pool is paused or not currently whitelisted
 - Loan indices are not consecutive, do not start at `fromLoanIdx`, or exceed `MAX_CLAIM_BATCH`
 - Loans not settled (not repaid and not expired)
 - LP never held shares in the pool
@@ -442,7 +445,7 @@ function collTokenDecimals() external view returns (uint256 _collTokenDecimals)
 | `Claim` | Emitted when LP claims |
 | `Reinvest` | Emitted when claims are reinvested |
 | `ApprovalUpdate` | Emitted when approvals change |
-| `RewardDebtUpdated` | Emitted when an LP's uncredited reward changes |
+| `RewardDebtUpdated` | Emitted when a reward is not credited in full, and on every retry of uncredited rewards while the pool is whitelisted, even one that credits nothing. `requested` is the amount asked for in that call; `pendingDebt` is what is still owed |
 
 ## Error Messages
 

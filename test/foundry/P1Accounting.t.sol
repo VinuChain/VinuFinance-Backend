@@ -7,6 +7,8 @@ import {EmergencyWithdrawal} from "../../contracts/EmergencyWithdrawal.sol";
 import {IController} from "../../contracts/interfaces/IController.sol";
 import {IPausable} from "../../contracts/interfaces/IPausable.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {oneUint, uintPair} from "./mocks/Pairs.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/interfaces/IERC165.sol";
@@ -23,6 +25,21 @@ contract P1ApprovalToken is TestToken {
     function approve(address spender, uint256 amount) public override returns (bool) {
         require(!failApproval, "Approval unavailable.");
         return super.approve(spender, amount);
+    }
+}
+
+contract P1OverchargingToken is TestToken {
+    bool private overcharges;
+
+    constructor() TestToken("P1 overcharging token", "P1O") {}
+
+    function setOvercharges(bool enabled) external {
+        overcharges = enabled;
+    }
+
+    function _transfer(address from, address to, uint256 amount) internal override {
+        super._transfer(from, to, amount);
+        if (overcharges) _burn(from, 1);
     }
 }
 
@@ -76,13 +93,6 @@ contract P1Controller is IController {
 
 contract P1AccountingTest is Test {
     uint128 constant MIN_LIQUIDITY = 5_000;
-    uint256 constant MIN_LOAN = 200;
-    uint256 constant LOAN_TENOR = 86_400;
-    uint256 constant MAX_LOAN_PER_COLL = 1;
-    uint256 constant R1 = 2e17;
-    uint256 constant R2 = 2e16;
-    uint256 constant BND1 = 5_000;
-    uint256 constant BND2 = 10_000;
     uint256 constant CREATOR_FEE = 8;
     uint96 constant REWARD_COEFFICIENT = 1e15;
 
@@ -110,41 +120,16 @@ contract P1AccountingTest is Test {
         IController controller,
         uint96 coefficient
     ) internal returns (BasePool pool) {
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loan));
-        tokens[1] = IERC20(address(collateral));
-        uint256[] memory rates = new uint256[](2);
-        rates[0] = R1;
-        rates[1] = R2;
-        uint256[] memory bounds = new uint256[](2);
-        bounds[0] = BND1;
-        bounds[1] = BND2;
-        pool = new BasePool(
-            tokens,
-            0,
-            LOAN_TENOR,
-            MAX_LOAN_PER_COLL,
-            rates,
-            bounds,
-            MIN_LOAN,
-            CREATOR_FEE,
-            MIN_LIQUIDITY,
-            controller,
-            coefficient
-        );
-    }
-
-    function _fundAndApprove(TestToken token, address account, uint256 amount, address spender) internal {
-        token.mintTo(account, amount);
-        vm.startPrank(account);
-        token.approve(spender, type(uint256).max);
-        vm.stopPrank();
+        PoolArgs memory args = defaultPool(loan, collateral, 0, controller);
+        args.creatorFee = CREATOR_FEE;
+        args.rewardCoefficient = coefficient;
+        pool = deployPool(args);
     }
 
     function _seedThreeLps(BasePool pool, TestToken loan) internal {
-        _fundAndApprove(loan, LP1, 6_001, address(pool));
-        _fundAndApprove(loan, LP2, 5_001, address(pool));
-        _fundAndApprove(loan, LP3, 5_001, address(pool));
+        loan.mintAndApprove(LP1, 6_001, address(pool));
+        loan.mintAndApprove(LP2, 5_001, address(pool));
+        loan.mintAndApprove(LP3, 5_001, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
         vm.prank(LP2);
@@ -160,12 +145,12 @@ contract P1AccountingTest is Test {
         BasePool pool = _pool(loan, collateral);
         _seedThreeLps(pool, loan);
 
-        _fundAndApprove(collateral, BORROWER, 10_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 10_000, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment, , , uint128 totalShares, , ) = pool.loanIdxToLoanInfo(1);
-        _fundAndApprove(loan, BORROWER, repayment, address(pool));
+        loan.mintAndApprove(BORROWER, repayment, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.repay(1, BORROWER);
@@ -174,11 +159,11 @@ contract P1AccountingTest is Test {
         uint256 before2 = loan.balanceOf(LP2);
         uint256 before3 = loan.balanceOf(LP3);
         vm.prank(LP1);
-        pool.claim(LP1, _one(1), false, block.timestamp);
+        pool.claim(LP1, oneUint(1), false, block.timestamp);
         vm.prank(LP2);
-        pool.claim(LP2, _one(1), false, block.timestamp);
+        pool.claim(LP2, oneUint(1), false, block.timestamp);
         vm.prank(LP3);
-        pool.claim(LP3, _one(1), false, block.timestamp);
+        pool.claim(LP3, oneUint(1), false, block.timestamp);
 
         uint256 claimed = (loan.balanceOf(LP1) - before1) +
             (loan.balanceOf(LP2) - before2) +
@@ -194,7 +179,7 @@ contract P1AccountingTest is Test {
         BasePool pool = _pool(loan, collateral);
         _seedThreeLps(pool, loan);
 
-        _fundAndApprove(collateral, BORROWER, 10_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 10_000, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
@@ -210,11 +195,11 @@ contract P1AccountingTest is Test {
         uint256 tracker2 = pool.lastTrackedLiquidity(LP2);
         uint256 tracker3 = pool.lastTrackedLiquidity(LP3);
         vm.prank(LP1);
-        pool.claim(LP1, _one(1), false, block.timestamp);
+        pool.claim(LP1, oneUint(1), false, block.timestamp);
         vm.prank(LP2);
-        pool.claim(LP2, _one(1), false, block.timestamp);
+        pool.claim(LP2, oneUint(1), false, block.timestamp);
         vm.prank(LP3);
-        pool.claim(LP3, _one(1), false, block.timestamp);
+        pool.claim(LP3, oneUint(1), false, block.timestamp);
 
         uint256 claimed = (collateral.balanceOf(LP1) - before1) +
             (collateral.balanceOf(LP2) - before2) +
@@ -236,10 +221,10 @@ contract P1AccountingTest is Test {
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-        _fundAndApprove(loan, LP1, 100_001, address(pool));
+        loan.mintAndApprove(LP1, 100_001, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 100_001, block.timestamp, 0);
-        _fundAndApprove(collateral, BORROWER, 30_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 30_000, address(pool));
 
         uint256[] memory invalidEmpty = new uint256[](0);
         vm.expectRevert(bytes("Invalid claim batch."));
@@ -256,27 +241,21 @@ contract P1AccountingTest is Test {
             vm.prank(BORROWER);
             pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
             (uint128 repayment, , , , , ) = pool.loanIdxToLoanInfo(i);
-            _fundAndApprove(loan, BORROWER, repayment, address(pool));
+            loan.mintAndApprove(BORROWER, repayment, address(pool));
             vm.warp(block.timestamp + 1);
             vm.prank(BORROWER);
             pool.repay(i, BORROWER);
         }
 
-        uint256[] memory duplicate = new uint256[](2);
-        duplicate[0] = 1;
-        duplicate[1] = 1;
         vm.expectRevert(bytes("Non-consecutive loan indices."));
         vm.prank(LP1);
-        pool.claim(LP1, duplicate, false, block.timestamp);
+        pool.claim(LP1, uintPair(1, 1), false, block.timestamp);
 
-        uint256[] memory sparse = new uint256[](2);
-        sparse[0] = 1;
-        sparse[1] = 3;
         vm.expectRevert(bytes("Non-consecutive loan indices."));
         vm.prank(LP1);
-        pool.claim(LP1, sparse, false, block.timestamp);
+        pool.claim(LP1, uintPair(1, 3), false, block.timestamp);
 
-        uint256[] memory outOfRange = _one(4);
+        uint256[] memory outOfRange = oneUint(4);
         vm.expectRevert(bytes("Invalid claim range."));
         vm.prank(LP1);
         pool.claim(LP1, outOfRange, false, block.timestamp);
@@ -297,16 +276,16 @@ contract P1AccountingTest is Test {
         TestToken secondLoan = new TestToken("P1 second loan", "P1S");
         ZeroDecimalTestToken secondCollateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool secondPool = _pool(secondLoan, secondCollateral);
-        _fundAndApprove(secondLoan, LP1, 10_001, address(secondPool));
+        secondLoan.mintAndApprove(LP1, 10_001, address(secondPool));
         vm.prank(LP1);
         secondPool.addLiquidity(LP1, 10_001, block.timestamp, 0);
-        _fundAndApprove(secondCollateral, BORROWER, 10_000, address(secondPool));
+        secondCollateral.mintAndApprove(BORROWER, 10_000, address(secondPool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         secondPool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         vm.expectRevert(bytes("Cannot claim with unsettled loan."));
         vm.prank(LP1);
-        secondPool.claim(LP1, _one(1), false, block.timestamp);
+        secondPool.claim(LP1, oneUint(1), false, block.timestamp);
         assertEq(secondPool.claimedLpShares(1), 0);
     }
 
@@ -315,19 +294,19 @@ contract P1AccountingTest is Test {
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-        _fundAndApprove(loan, LP1, 30_000, address(pool));
-        _fundAndApprove(loan, LP2, 30_000, address(pool));
+        loan.mintAndApprove(LP1, 30_000, address(pool));
+        loan.mintAndApprove(LP2, 30_000, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
         vm.prank(LP2);
         pool.addLiquidity(LP2, 6_001, block.timestamp, 0);
-        _fundAndApprove(collateral, BORROWER, 30_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 30_000, address(pool));
 
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment1, , , , , ) = pool.loanIdxToLoanInfo(1);
-        _fundAndApprove(loan, BORROWER, repayment1, address(pool));
+        loan.mintAndApprove(BORROWER, repayment1, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.repay(1, BORROWER);
@@ -341,10 +320,10 @@ contract P1AccountingTest is Test {
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment2, , , , , ) = pool.loanIdxToLoanInfo(2);
-        _fundAndApprove(loan, BORROWER, repayment2, address(pool));
+        loan.mintAndApprove(BORROWER, repayment2, address(pool));
 
         vm.prank(LP1);
-        pool.claim(LP1, _one(1), false, block.timestamp);
+        pool.claim(LP1, oneUint(1), false, block.timestamp);
         (uint32 fromAfterZero, , uint32 ptrAfterZero, , ) = pool.getLpInfo(LP1);
         assertEq(fromAfterZero, 3, "zero-share interval must be skipped");
         assertEq(ptrAfterZero, 1, "cursor must normalize the zero-share segment");
@@ -360,12 +339,12 @@ contract P1AccountingTest is Test {
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment3, , , , , ) = pool.loanIdxToLoanInfo(3);
-        _fundAndApprove(loan, BORROWER, repayment3, address(pool));
+        loan.mintAndApprove(BORROWER, repayment3, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.repay(3, BORROWER);
         vm.prank(LP1);
-        pool.claim(LP1, _one(3), false, block.timestamp);
+        pool.claim(LP1, oneUint(3), false, block.timestamp);
     }
 
     function test_tinyReinvestClaimPaysDirectlyAndDoesNotInflateTracker() public {
@@ -373,18 +352,18 @@ contract P1AccountingTest is Test {
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-        _fundAndApprove(loan, LP1, 100_001, address(pool));
-        _fundAndApprove(loan, LP2, 150, address(pool));
+        loan.mintAndApprove(LP1, 100_001, address(pool));
+        loan.mintAndApprove(LP2, 150, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 100_001, block.timestamp, 0);
         vm.prank(LP2);
         pool.addLiquidity(LP2, 150, block.timestamp, 0);
-        _fundAndApprove(collateral, BORROWER, 1_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 1_000, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 1_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment, , uint128 loanAmount, uint128 totalShares, , ) = pool.loanIdxToLoanInfo(1);
-        _fundAndApprove(loan, BORROWER, repayment, address(pool));
+        loan.mintAndApprove(BORROWER, repayment, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.repay(1, BORROWER);
@@ -394,7 +373,7 @@ contract P1AccountingTest is Test {
         uint256 before = loan.balanceOf(LP2);
         uint256 beforeTracker = pool.lastTrackedLiquidity(LP2);
         vm.prank(LP2);
-        pool.claim(LP2, _one(1), true, block.timestamp);
+        pool.claim(LP2, oneUint(1), true, block.timestamp);
         uint256 paid = loan.balanceOf(LP2) - before;
         assertGt(paid, 0);
         assertLt(paid, MIN_LIQUIDITY / 1000);
@@ -409,7 +388,7 @@ contract P1AccountingTest is Test {
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-        _fundAndApprove(loan, LP1, 6_001, address(pool));
+        loan.mintAndApprove(LP1, 6_001, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
 
@@ -441,7 +420,7 @@ contract P1AccountingTest is Test {
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-        _fundAndApprove(loan, LP1, 6_001, address(pool));
+        loan.mintAndApprove(LP1, 6_001, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
         vm.warp(block.timestamp + 121);
@@ -461,7 +440,7 @@ contract P1AccountingTest is Test {
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-        _fundAndApprove(loan, LP1, 12_002, address(pool));
+        loan.mintAndApprove(LP1, 12_002, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
 
@@ -488,7 +467,7 @@ contract P1AccountingTest is Test {
             IController(address(controller)),
             type(uint96).max
         );
-        _fundAndApprove(loan, LP1, 12_002, address(pool));
+        loan.mintAndApprove(LP1, 12_002, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
 
@@ -510,13 +489,13 @@ contract P1AccountingTest is Test {
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
         _seedTwoLps(pool, loan);
-        _fundAndApprove(collateral, BORROWER, 20_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 20_000, address(pool));
 
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment1, , , , , ) = pool.loanIdxToLoanInfo(1);
-        _fundAndApprove(loan, BORROWER, repayment1, address(pool));
+        loan.mintAndApprove(BORROWER, repayment1, address(pool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.repay(1, BORROWER);
@@ -525,9 +504,9 @@ contract P1AccountingTest is Test {
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment2, , , , , ) = pool.loanIdxToLoanInfo(2);
-        _fundAndApprove(loan, BORROWER, repayment2, address(pool));
+        loan.mintAndApprove(BORROWER, repayment2, address(pool));
 
-        _fundAndApprove(loan, LP3, MIN_LIQUIDITY + 1, address(pool));
+        loan.mintAndApprove(LP3, MIN_LIQUIDITY + 1, address(pool));
         controller.pausePool(IPausable(address(pool)));
         vm.expectRevert(bytes("Pausable: paused"));
         vm.prank(LP3);
@@ -535,11 +514,11 @@ contract P1AccountingTest is Test {
 
         vm.expectRevert(bytes("Pausable: paused"));
         vm.prank(LP1);
-        pool.claim(LP1, _one(1), true, block.timestamp);
+        pool.claim(LP1, oneUint(1), true, block.timestamp);
 
         // Non-reinvested claim, repayment, removal and force-reward remain live.
         vm.prank(LP1);
-        pool.claim(LP1, _one(1), false, block.timestamp);
+        pool.claim(LP1, oneUint(1), false, block.timestamp);
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.repay(2, BORROWER);
@@ -560,22 +539,22 @@ contract P1AccountingTest is Test {
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
         EmergencyWithdrawal emergency = new EmergencyWithdrawal();
         _seedTwoLps(pool, loan);
-        _fundAndApprove(collateral, BORROWER, 20_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 20_000, address(pool));
 
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment, , , , , ) = pool.loanIdxToLoanInfo(1);
-        _fundAndApprove(loan, BORROWER, repayment, address(pool));
+        loan.mintAndApprove(BORROWER, repayment, address(pool));
 
         controller.setPoolWhitelisted(false);
 
-        _fundAndApprove(loan, LP3, MIN_LIQUIDITY + 1, address(pool));
+        loan.mintAndApprove(LP3, MIN_LIQUIDITY + 1, address(pool));
         vm.expectRevert(bytes("Pool is not whitelisted."));
         vm.prank(LP3);
         pool.addLiquidity(LP3, MIN_LIQUIDITY + 1, block.timestamp, 0);
 
-        _fundAndApprove(collateral, BORROWER, 10_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 10_000, address(pool));
         vm.expectRevert(bytes("Pool is not whitelisted."));
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
@@ -586,10 +565,10 @@ contract P1AccountingTest is Test {
 
         vm.expectRevert(bytes("Pool is not whitelisted."));
         vm.prank(LP1);
-        pool.claim(LP1, _one(1), true, block.timestamp);
+        pool.claim(LP1, oneUint(1), true, block.timestamp);
 
         vm.prank(LP1);
-        pool.claim(LP1, _one(1), false, block.timestamp);
+        pool.claim(LP1, oneUint(1), false, block.timestamp);
 
         vm.warp(1_000_000 + 121);
         (, , , uint256[] memory lp1Shares, ) = pool.getLpInfo(LP1);
@@ -606,32 +585,17 @@ contract P1AccountingTest is Test {
     }
 
     function test_pendingRevenueRetriesWithoutInvisiblePoolAssets() public {
-        vm.warp(1_000_000);
         TestToken loan = new TestToken("P1 loan", "P1L");
-        ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
-        BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
-        _fundAndApprove(loan, LP1, 15_001, address(pool));
-        vm.prank(LP1);
-        pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
-
-        controller.setFailRevenue(true);
-        vm.warp(block.timestamp + 121);
-        (, , , uint256[] memory shares, ) = pool.getLpInfo(LP1);
-        vm.prank(LP1);
-        pool.removeLiquidity(LP1, uint128(shares[shares.length - 1]));
-        vm.prank(LP1);
-        pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
+        BasePool pool = _poolWithPendingRevenue(loan, controller);
 
         uint256 pending = MIN_LIQUIDITY;
-        assertEq(pool.pendingRevenue(IERC20(address(loan))), pending);
         assertEq(loan.balanceOf(address(pool)), 10_001 + pending);
         assertEq(loan.allowance(address(pool), address(controller)), 0);
 
-        controller.setFailRevenue(false);
         vm.prank(LP2);
         // Permissionless retry does not depend on the original fee payer.
-        pool.flushPendingRevenue(IERC20(address(loan)), type(uint256).max);
+        assertEq(pool.flushPendingRevenue(IERC20(address(loan)), type(uint256).max), pending);
         assertEq(pool.pendingRevenue(IERC20(address(loan))), 0);
         assertEq(loan.balanceOf(address(controller)), pending);
         assertEq(loan.allowance(address(pool), address(controller)), 0);
@@ -644,7 +608,7 @@ contract P1AccountingTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
-        _fundAndApprove(loan, LP1, 15_001, address(pool));
+        loan.mintAndApprove(LP1, 15_001, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
 
@@ -666,13 +630,50 @@ contract P1AccountingTest is Test {
         assertEq(loan.balanceOf(address(pool)), 10_001);
     }
 
+    // Fails the revenue deposit when the reserve of an emptied pool becomes revenue.
+    function _poolWithPendingRevenue(TestToken loan, P1Controller controller) internal returns (BasePool pool) {
+        pool = _poolWithController(loan, new ZeroDecimalTestToken("P1 collateral", "P1C"), controller);
+        loan.mintAndApprove(LP1, 20_002, address(pool));
+        vm.startPrank(LP1);
+        pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
+        controller.setFailRevenue(true);
+        vm.warp(block.timestamp + 121);
+        pool.removeLiquidity(LP1, uint128(pool.getCurrentLpShares(LP1)));
+        pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
+        vm.stopPrank();
+        controller.setFailRevenue(false);
+        assertEq(pool.pendingRevenue(loan), MIN_LIQUIDITY);
+    }
+
+    // A flush that costs the pool more than the pending revenue would take LP principal.
+    function test_revenueFlushRollsBackWhenItCostsMoreThanItsAmount() public {
+        P1OverchargingToken loan = new P1OverchargingToken();
+        BasePool pool = _poolWithPendingRevenue(loan, new P1Controller());
+
+        loan.setOvercharges(true);
+        assertEq(pool.flushPendingRevenue(loan, type(uint256).max), 0);
+        assertEq(pool.pendingRevenue(loan), MIN_LIQUIDITY);
+        assertEq(loan.balanceOf(address(pool)), 10_001 + MIN_LIQUIDITY);
+    }
+
+    function test_revenueFlushNeedsTheWholeAmountInThePool() public {
+        TestToken loan = new TestToken("P1 loan", "P1L");
+        P1Controller controller = new P1Controller();
+        BasePool pool = _poolWithPendingRevenue(loan, controller);
+
+        controller.setPartialRevenue(true);
+        deal(address(loan), address(pool), MIN_LIQUIDITY - 1);
+        assertEq(pool.flushPendingRevenue(loan, type(uint256).max), 0);
+        assertEq(pool.pendingRevenue(loan), MIN_LIQUIDITY);
+    }
+
     function test_partialRevenueFlushTracksActualTransferAndCanRecover() public {
         vm.warp(1_000_000);
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         P1Controller controller = new P1Controller();
         BasePool pool = _poolWithController(loan, collateral, IController(address(controller)));
-        _fundAndApprove(loan, LP1, 15_001, address(pool));
+        loan.mintAndApprove(LP1, 15_001, address(pool));
 
         vm.prank(LP1);
         pool.addLiquidity(LP1, 10_001, block.timestamp, 0);
@@ -704,13 +705,13 @@ contract P1AccountingTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _seedTwoLps(pool, loan);
-        _fundAndApprove(collateral, BORROWER, 10_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 10_000, address(pool));
 
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment, , , , , ) = pool.loanIdxToLoanInfo(1);
-        _fundAndApprove(loan, LP1, repayment, address(pool));
+        loan.mintAndApprove(LP1, repayment, address(pool));
         vm.prank(BORROWER);
         pool.setApprovals(LP1, 1);
 
@@ -731,13 +732,13 @@ contract P1AccountingTest is Test {
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
         _seedTwoLps(pool, loan);
-        _fundAndApprove(collateral, BORROWER, 20_000, address(pool));
+        collateral.mintAndApprove(BORROWER, 20_000, address(pool));
 
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         pool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
         (uint128 repayment, , , , uint32 expiry, ) = pool.loanIdxToLoanInfo(1);
-        _fundAndApprove(loan, BORROWER, repayment, address(pool));
+        loan.mintAndApprove(BORROWER, repayment, address(pool));
         vm.warp(uint256(expiry));
         vm.prank(BORROWER);
         pool.repay(1, BORROWER);
@@ -748,7 +749,7 @@ contract P1AccountingTest is Test {
         ZeroDecimalTestToken secondCollateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool secondPool = _pool(secondLoan, secondCollateral);
         _seedTwoLps(secondPool, secondLoan);
-        _fundAndApprove(secondCollateral, BORROWER, 10_000, address(secondPool));
+        secondCollateral.mintAndApprove(BORROWER, 10_000, address(secondPool));
         vm.warp(block.timestamp + 1);
         vm.prank(BORROWER);
         secondPool.borrow(BORROWER, 10_000, 0, type(uint128).max, block.timestamp, 0);
@@ -756,25 +757,25 @@ contract P1AccountingTest is Test {
         vm.warp(uint256(secondExpiry));
         vm.expectRevert(bytes("Cannot claim with unsettled loan."));
         vm.prank(LP1);
-        secondPool.claim(LP1, _one(1), false, block.timestamp);
+        secondPool.claim(LP1, oneUint(1), false, block.timestamp);
 
         vm.warp(uint256(secondExpiry) + 1);
         vm.prank(LP1);
-        secondPool.claim(LP1, _one(1), false, block.timestamp);
+        secondPool.claim(LP1, oneUint(1), false, block.timestamp);
     }
 
     function test_timestampCeilingKeepsExistingExitLiveAndRejectsNewAdds() public {
         TestToken loan = new TestToken("P1 loan", "P1L");
         ZeroDecimalTestToken collateral = new ZeroDecimalTestToken("P1 collateral", "P1C");
         BasePool pool = _pool(loan, collateral);
-        _fundAndApprove(loan, LP1, 20_000, address(pool));
+        loan.mintAndApprove(LP1, 20_000, address(pool));
 
         // Deploy both pools while their configured tenor can still fit in the
         // uint32 expiry domain. The boundary below exercises liquidity-time
         // checks on an existing pool, not the constructor's tenor preflight.
         TestToken secondLoan = new TestToken("P1 loan 2", "P1L2");
         BasePool secondPool = _pool(secondLoan, new ZeroDecimalTestToken("P1 collateral", "P1C"));
-        _fundAndApprove(secondLoan, LP2, 6_001, address(secondPool));
+        secondLoan.mintAndApprove(LP2, 6_001, address(secondPool));
 
         vm.warp(type(uint32).max - 120);
         vm.prank(LP1);
@@ -801,16 +802,11 @@ contract P1AccountingTest is Test {
     }
 
     function _seedTwoLps(BasePool pool, TestToken loan) internal {
-        _fundAndApprove(loan, LP1, 6_001, address(pool));
-        _fundAndApprove(loan, LP2, 6_001, address(pool));
+        loan.mintAndApprove(LP1, 6_001, address(pool));
+        loan.mintAndApprove(LP2, 6_001, address(pool));
         vm.prank(LP1);
         pool.addLiquidity(LP1, 6_001, block.timestamp, 0);
         vm.prank(LP2);
         pool.addLiquidity(LP2, 6_001, block.timestamp, 0);
-    }
-
-    function _one(uint256 index) internal pure returns (uint256[] memory indexes) {
-        indexes = new uint256[](1);
-        indexes[0] = index;
     }
 }

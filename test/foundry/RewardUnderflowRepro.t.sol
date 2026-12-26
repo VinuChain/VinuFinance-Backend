@@ -3,10 +3,9 @@ pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
-import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /**
  * @title RewardUnderflowReproTest
@@ -19,18 +18,7 @@ contract RewardUnderflowReproTest is Test {
     TestToken loanCcy;
     ZeroDecimalTestToken collCcy;
 
-    // Mirror test/pool.spec.ts constants.
-    uint256 constant LOAN_TENOR = 86400;
-    uint256 constant MAX_LOAN_PER_COLL = 1;
-    uint256 constant LIQUIDITY_BND_1 = 5000;
-    uint256 constant LIQUIDITY_BND_2 = 10000;
-    uint256 constant MIN_LOAN = 200;
-    uint256 constant DECIMALS = 0;
     uint256 constant MIN_LIQUIDITY = 5000;
-    uint256 constant CREATOR_FEE = 8;
-    uint96 constant REWARD_COEFFICIENT = 1e15;
-    uint256 constant R1 = 2 * 1e17;
-    uint256 constant R2 = 2 * 1e16;
 
     address constant LP_SEED = address(0x5EED); // creator who seeds the pool
     address constant LP_SMALL = address(0x5A11); // early small LP that gets locked
@@ -43,30 +31,15 @@ contract RewardUnderflowReproTest is Test {
         controller = new MockRewardController();
         controller.setRewardSupply(type(uint128).max);
 
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loanCcy));
-        tokens[1] = IERC20(address(collCcy));
-        uint256[] memory rs = new uint256[](2);
-        rs[0] = R1;
-        rs[1] = R2;
-        uint256[] memory bnds = new uint256[](2);
-        bnds[0] = LIQUIDITY_BND_1;
-        bnds[1] = LIQUIDITY_BND_2;
+        // The pool of test/pool.spec.ts.
+        PoolArgs memory args = defaultPool(loanCcy, collCcy, 0, controller);
+        args.creatorFee = 8;
+        args.rewardCoefficient = 1e15;
+        pool = deployPool(args);
 
-        pool = new BasePool(
-            tokens, DECIMALS, LOAN_TENOR, MAX_LOAN_PER_COLL, rs, bnds, MIN_LOAN,
-            CREATOR_FEE, MIN_LIQUIDITY, IController(address(controller)), REWARD_COEFFICIENT
-        );
-
-        _fund(LP_SEED);
-        _fund(LP_SMALL);
-        _fund(LP_BIG);
-    }
-
-    function _fund(address who) internal {
-        loanCcy.mintTo(who, type(uint128).max);
-        vm.prank(who);
-        loanCcy.approve(address(pool), type(uint256).max);
+        loanCcy.mintAndApprove(LP_SEED, type(uint128).max, address(pool));
+        loanCcy.mintAndApprove(LP_SMALL, type(uint128).max, address(pool));
+        loanCcy.mintAndApprove(LP_BIG, type(uint128).max, address(pool));
     }
 
     function test_S1_FIXED_removeLiquidity_succeeds_after_saturating_fix() public {

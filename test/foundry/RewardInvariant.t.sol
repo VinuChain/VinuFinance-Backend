@@ -3,11 +3,10 @@ pragma solidity ^0.8.0;
 
 import "forge-std/Test.sol";
 import {BasePool} from "../../contracts/BasePool.sol";
-import {IController} from "../../contracts/interfaces/IController.sol";
 import {MockRewardController} from "./mocks/MockRewardController.sol";
 import {RewardInvariantHandler} from "./RewardInvariant.handler.sol";
+import {PoolArgs, defaultPool, deployPool} from "./mocks/Pools.sol";
 import {TestToken, ZeroDecimalTestToken} from "./mocks/TestTokens.sol";
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /**
  * @title RewardInvariantTest
@@ -26,23 +25,6 @@ contract RewardInvariantTest is Test {
     ZeroDecimalTestToken collCcy;
     RewardInvariantHandler handler;
 
-    // Mirror test/pool.spec.ts constants.
-    uint256 constant LOAN_TENOR = 86400;
-    uint256 constant MAX_LOAN_PER_COLL = 1;
-    uint256 constant LIQUIDITY_BND_1 = 5000;
-    uint256 constant LIQUIDITY_BND_2 = 10000;
-    uint256 constant MIN_LOAN = 200;
-    uint256 constant DECIMALS = 0;
-    uint256 constant MIN_LIQUIDITY = 5000;
-    uint256 constant CREATOR_FEE = 8;
-    // Non-zero reward coefficient (BASE = 1e18). 1e15 = 0.001 reward units per
-    // (liquidity * second). Chosen to keep amounts meaningful but not exhaust
-    // a large supply in a single op.
-    uint96 constant REWARD_COEFFICIENT = 1e15;
-    // r1 = 0.2 * BASE, r2 = 0.02 * BASE (matches spec R1/R2).
-    uint256 constant R1 = 2 * 1e17;
-    uint256 constant R2 = 2 * 1e16;
-
     function setUp() public {
         // Start at a non-trivial, uint32-safe timestamp.
         vm.warp(1_000_000);
@@ -54,31 +36,13 @@ contract RewardInvariantTest is Test {
         // saturating clamp in requestTokenDistribution is rarely hit.
         controller.setRewardSupply(type(uint128).max);
 
-        IERC20[] memory tokens = new IERC20[](2);
-        tokens[0] = IERC20(address(loanCcy));
-        tokens[1] = IERC20(address(collCcy));
-        uint256[] memory rs = new uint256[](2);
-        rs[0] = R1;
-        rs[1] = R2;
-        uint256[] memory bnds = new uint256[](2);
-        bnds[0] = LIQUIDITY_BND_1;
-        bnds[1] = LIQUIDITY_BND_2;
+        // The pool of test/pool.spec.ts. The coefficient pays 0.001 reward units per liquidity and
+        // second, so amounts are meaningful without one step using up the supply.
+        PoolArgs memory args = defaultPool(loanCcy, collCcy, 0, controller);
+        args.creatorFee = 8;
+        args.rewardCoefficient = 1e15;
+        pool = deployPool(args);
 
-        pool = new BasePool(
-            tokens,
-            DECIMALS,
-            LOAN_TENOR,
-            MAX_LOAN_PER_COLL,
-            rs,
-            bnds,
-            MIN_LOAN,
-            CREATOR_FEE,
-            MIN_LIQUIDITY,
-            IController(address(controller)),
-            REWARD_COEFFICIENT
-        );
-
-        // Set up actors: 3 LPs and 2 borrowers, all richly funded + approved.
         address[] memory lps = new address[](3);
         address[] memory borrowers = new address[](2);
         for (uint256 i = 0; i < 3; i++) {
@@ -94,7 +58,6 @@ contract RewardInvariantTest is Test {
             pool, controller, lps, borrowers
         );
 
-        // Target the handler for invariant fuzzing.
         bytes4[] memory selectors = new bytes4[](6);
         selectors[0] = handler.addLiquidity.selector;
         selectors[1] = handler.removeLiquidity.selector;
@@ -107,12 +70,8 @@ contract RewardInvariantTest is Test {
     }
 
     function _fund(address who) internal {
-        loanCcy.mintTo(who, type(uint128).max);
-        collCcy.mintTo(who, type(uint128).max);
-        vm.startPrank(who);
-        loanCcy.approve(address(pool), type(uint256).max);
-        collCcy.approve(address(pool), type(uint256).max);
-        vm.stopPrank();
+        loanCcy.mintAndApprove(who, type(uint128).max, address(pool));
+        collCcy.mintAndApprove(who, type(uint128).max, address(pool));
     }
 
     /**

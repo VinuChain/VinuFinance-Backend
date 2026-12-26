@@ -32,12 +32,8 @@ contract RevenueInvariantTest is Test {
         address[] memory actors = new address[](3);
         for (uint256 i = 0; i < 3; i++) {
             actors[i] = address(uint160(0x3000 + i));
-            revenueToken.mintTo(actors[i], type(uint128).max);
-            voteToken.mintTo(actors[i], type(uint128).max);
-            vm.startPrank(actors[i]);
-            revenueToken.approve(address(controller), type(uint256).max);
-            voteToken.approve(address(controller), type(uint256).max);
-            vm.stopPrank();
+            revenueToken.mintAndApprove(actors[i], type(uint128).max, address(controller));
+            voteToken.mintAndApprove(actors[i], type(uint128).max, address(controller));
         }
 
         handler = new RevenueInvariantHandler(controller, IERC20(address(revenueToken)), IERC20(address(voteToken)), actors);

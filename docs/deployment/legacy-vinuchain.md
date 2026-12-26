@@ -13,7 +13,7 @@ generation.
 | Network | VinuChain |
 | Chain ID | `207` |
 | RPC | `https://rpc.vinuchain.org` |
-| Explorer | `https://vinuexplorer.org` |
+| Explorer | `https://mainnet.vinuexplorer.org` |
 | Event scan lower bound | Block `100000` |
 | Observation | Block `14707477`, timestamp `1788069122` (`2026-08-30T05:52:02Z`) |
 | Generation | `legacy-mainnet-v1` |
