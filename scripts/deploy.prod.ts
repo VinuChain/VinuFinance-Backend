@@ -20,15 +20,21 @@
  *   npx hardhat run scripts/deploy.prod.ts --network vinuchain
  *
  * Required env (see .env.example):
- *   PRIVATE_KEY, VINUCHAIN_RPC_URL (consumed by hardhat.config.ts)
+ *   PRIVATE_KEY (consumed by hardhat.config.ts)
  *   LOAN_CCY_TOKEN, COLL_CCY_TOKEN, VOTE_TOKEN, VETO_HOLDER, EMERGENCY_ESCROW
- * Optional pool/governance params have production-safe defaults below.
+ *   MAX_LOAN_PER_COLL, LIQUIDITY_BND_1, LIQUIDITY_BND_2, MIN_LOAN, MIN_LIQUIDITY
+ *   (raw loan-token units, so they have no safe default)
+ * Optional env:
+ *   VINUCHAIN_RPC_URL (defaults to the public RPC)
+ *   COLL_TOKEN_DECIMALS (a check: must equal the token's on-chain decimals)
+ *   The other pool and governance params have production-safe defaults below.
  */
 import { BigNumber } from "@ethersproject/bignumber"
 import * as fs from "fs"
 import * as path from "path"
 import hre from "hardhat"
 import { ethers } from "hardhat"
+import { encodePoolCreationParams } from "./pool_params"
 
 // VinuChain mainnet chain id; this script refuses to run anywhere else.
 const VINUCHAIN_CHAIN_ID = 207
@@ -40,49 +46,6 @@ const MONE = BigNumber.from("1000000000000000000")
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
-const POOL_CONSTRUCTOR_ARGS_ABI = [
-    "address[]",
-    "uint256",
-    "uint256",
-    "uint256",
-    "uint256[]",
-    "uint256[]",
-    "uint256",
-    "uint256",
-    "uint256",
-    "address",
-    "uint96",
-]
-
-function encodePoolCreationParams(values: {
-    tokens: string[]
-    collTokenDecimals: number
-    loanTenor: number
-    maxLoanPerColl: string
-    rs: string[]
-    liquidityBnds: string[]
-    minLoan: string
-    creatorFee: string
-    minLiquidity: string
-    poolController: string
-    rewardCoefficient: string
-}): string {
-    return ethers.utils.defaultAbiCoder.encode(POOL_CONSTRUCTOR_ARGS_ABI, [
-        values.tokens,
-        values.collTokenDecimals,
-        values.loanTenor,
-        values.maxLoanPerColl,
-        values.rs,
-        values.liquidityBnds,
-        values.minLoan,
-        values.creatorFee,
-        values.minLiquidity,
-        values.poolController,
-        values.rewardCoefficient,
-    ])
-}
-
-// --- env helpers ----------------------------------------------------------
 
 function requireEnv(name: string): string {
     const v = process.env[name]
@@ -107,12 +70,7 @@ function requireAddress(name: string): string {
     return ethers.utils.getAddress(v) // checksum-normalize
 }
 
-function envOr(name: string, fallback: string): string {
-    const v = process.env[name]
-    return v === undefined || v.trim() === "" ? fallback : v.trim()
-}
-
-function envIntOr(name: string, fallback: number): number {
+function envIntOr<T extends number | undefined>(name: string, fallback: T): number | T {
     const v = process.env[name]
     if (v === undefined || v.trim() === "") return fallback
     if (!/^\d+$/.test(v.trim())) {
@@ -141,7 +99,7 @@ function requireBigNumber(name: string): string {
     let bn: BigNumber
     try {
         bn = BigNumber.from(v)
-    } catch (e) {
+    } catch {
         throw new Error(`Env var ${name} must be a raw integer in loanCcy base units: "${v}"`)
     }
     if (bn.isNegative()) {
@@ -159,7 +117,7 @@ async function assertIsContract(label: string, addr: string): Promise<void> {
     } catch (e: any) {
         throw new Error(`Failed to read code for ${label} ${addr}: ${e?.message || e}.`)
     }
-    if (code === undefined || code === null || code === "0x" || code === "0x0") {
+    if (code === "0x") {
         throw new Error(`${label} ${addr} has no contract code on this network (EOA or undeployed).`)
     }
 }
@@ -177,13 +135,11 @@ async function readTokenDecimals(label: string, addr: string): Promise<number> {
                 `Verify ${label} is a deployed ERC20 on this network.`
         )
     }
-    if (!Number.isInteger(d) || d < 0 || d > 30) {
+    if (d > 30) {
         throw new Error(`${label} decimals from-chain (${d}) is out of the sane [0, 30] range.`)
     }
     return d
 }
-
-// --- main -----------------------------------------------------------------
 
 async function main() {
     // ---- network guard ----
@@ -207,16 +163,8 @@ async function main() {
     const VETO_HOLDER = requireAddress("VETO_HOLDER")
     const EMERGENCY_ESCROW = requireAddress("EMERGENCY_ESCROW")
 
-    // Collateral token decimals are NOT read as a defaulted policy param: they are
-    // QUERIED on-chain from the collateral token in the pre-flight block (they feed
-    // BasePool.loanTerms' `10 ** collTokenDecimals` scaling, BasePool.sol:654, so a
-    // wrong guess mis-collateralizes the pool). An optional COLL_TOKEN_DECIMALS env
-    // var, if set, is asserted to EQUAL the on-chain value (catches a wrong override);
-    // undefined means "trust on-chain".
-    const COLL_TOKEN_DECIMALS_OVERRIDE =
-        process.env.COLL_TOKEN_DECIMALS === undefined || process.env.COLL_TOKEN_DECIMALS.trim() === ""
-            ? undefined
-            : envIntOr("COLL_TOKEN_DECIMALS", 0)
+    // Optional; if set, it must equal the on-chain decimals.
+    const COLL_TOKEN_DECIMALS_OVERRIDE = envIntOr("COLL_TOKEN_DECIMALS", undefined)
 
     // ---- decimal-INDEPENDENT policy params (safe production defaults; override via env) ----
     // These are pure policy: a duration, BASE=1e18 rate/fee fractions, and a reward
@@ -235,9 +183,9 @@ async function main() {
     // ---- decimal-DEPENDENT economic params (REQUIRED, NO defaults) ----
     // CRITICAL: every value below is denominated in the LOAN TOKEN's raw base units
     // (loanCcy decimals), so its correct magnitude depends entirely on which loan
-    // token this pool uses. BasePool's docstring (contracts/BasePool.sol:99) states
+    // token this pool uses. The BasePool constructor docs state
     // `_maxLoanPerColl` is "denominated in loanCcy decimals", and `loanTerms`
-    // (contracts/BasePool.sol ~:643-649) computes the disbursed loan as roughly
+    // computes the disbursed loan as roughly
     //   loan ≈ pledge * maxLoanPerColl / 10**collTokenDecimals
     // A baked default that assumes the wrong loan-token decimals MIS-COLLATERALIZES
     // the pool: e.g. a default MAX_LOAN_PER_COLL of 5e17 against a 6-decimal USDT
@@ -268,21 +216,20 @@ async function main() {
 
     // ---- PRE-FLIGHT validation (fail fast: NO on-chain tx until everything is valid) ----
     // This single block runs BEFORE the first `.deploy()` so a bad param can never
-    // leave an orphan Controller on-chain. Each check mirrors the REAL constructor
-    // `require`s read from the contracts (cited inline), so a value that passes here
-    // will also pass the constructor.
+    // leave an orphan Controller on-chain. The checks cover every constructor
+    // `require` on these settings, plus ABI ranges, token reads and the deployer balance.
 
-    // -- BasePool constructor requires (contracts/BasePool.sol:121-137) --
-    // _tokens[0] != _tokens[1] (BasePool.sol:127) — addresses must differ.
+    // -- BasePool constructor requires --
+    // _tokens[0] != _tokens[1] — addresses must differ.
     if (LOAN_CCY_TOKEN.toLowerCase() === COLL_CCY_TOKEN.toLowerCase()) {
-        throw new Error("LOAN_CCY_TOKEN and COLL_CCY_TOKEN must differ (BasePool.sol:127).")
+        throw new Error("LOAN_CCY_TOKEN and COLL_CCY_TOKEN must differ (BasePool constructor).")
     }
-    // _loanTenor >= MIN_TENOR (86400) (BasePool.sol:19,130).
+    // _loanTenor >= MIN_TENOR (86400) in BasePool.
     if (LOAN_TENOR < 86400) {
-        throw new Error(`LOAN_TENOR (${LOAN_TENOR}) must be >= 86400 (MIN_TENOR; BasePool.sol:130).`)
+        throw new Error(`LOAN_TENOR (${LOAN_TENOR}) must be >= 86400 (MIN_TENOR; BasePool constructor).`)
     }
     if (LOAN_TENOR > MAX_TIMESTAMP) {
-        throw new Error(`LOAN_TENOR (${LOAN_TENOR}) must fit the uint32 expiry ceiling (BasePool.sol:130).`)
+        throw new Error(`LOAN_TENOR (${LOAN_TENOR}) must fit the uint32 expiry ceiling (BasePool constructor).`)
     }
     const latestBlock = await ethers.provider.getBlock("latest")
     if (!latestBlock) {
@@ -291,12 +238,12 @@ async function main() {
     if (LOAN_TENOR > MAX_TIMESTAMP - latestBlock.timestamp) {
         throw new Error(
             `LOAN_TENOR (${LOAN_TENOR}) plus current block.timestamp (${latestBlock.timestamp}) ` +
-                `must fit the uint32 expiry ceiling (BasePool.sol:134).`,
+                `must fit the uint32 expiry ceiling (BasePool constructor).`,
         )
     }
-    // _maxLoanPerColl > 0 (BasePool.sol:131).
+    // _maxLoanPerColl > 0.
     if (BigNumber.from(MAX_LOAN_PER_COLL).lte(0)) {
-        throw new Error(`MAX_LOAN_PER_COLL (${MAX_LOAN_PER_COLL}) must be > 0 (BasePool.sol:131).`)
+        throw new Error(`MAX_LOAN_PER_COLL (${MAX_LOAN_PER_COLL}) must be > 0 (BasePool constructor).`)
     }
     const MAX_UINT256 = BigNumber.from(2).pow(256).sub(1)
     const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1)
@@ -318,38 +265,32 @@ async function main() {
     if (BigNumber.from(MAX_LOAN_PER_COLL).gt(MAX_LOAN_RATIO)) {
         throw new Error(`MAX_LOAN_PER_COLL (${MAX_LOAN_PER_COLL}) exceeds the safe BasePool arithmetic bound.`)
     }
-    // _rs[0] > _rs[1] && _rs[1] != 0 (BasePool.sol:132: reverts if r1 <= r2 || r2 == 0).
+    // _rs[0] > _rs[1] && _rs[1] != 0 (the constructor reverts if r1 <= r2 || r2 == 0).
     if (BigNumber.from(R2).lte(0)) {
-        throw new Error(`R2 (${R2}) must be > 0 (BasePool.sol:132).`)
+        throw new Error(`R2 (${R2}) must be > 0 (BasePool constructor).`)
     }
     if (!BigNumber.from(R1).gt(BigNumber.from(R2))) {
-        throw new Error(`R1 (${R1}) must be > R2 (${R2}) (BasePool.sol:132).`)
+        throw new Error(`R1 (${R1}) must be > R2 (${R2}) (BasePool constructor).`)
     }
-    // _liquidityBnds[1] > _liquidityBnds[0] && _liquidityBnds[0] != 0 (BasePool.sol:133-134).
+    // _liquidityBnds[1] > _liquidityBnds[0] && _liquidityBnds[0] != 0.
     if (BigNumber.from(LIQUIDITY_BND_1).lte(0)) {
-        throw new Error(`LIQUIDITY_BND_1 (${LIQUIDITY_BND_1}) must be > 0 (BasePool.sol:133-134).`)
+        throw new Error(`LIQUIDITY_BND_1 (${LIQUIDITY_BND_1}) must be > 0 (BasePool constructor).`)
     }
     if (!BigNumber.from(LIQUIDITY_BND_2).gt(BigNumber.from(LIQUIDITY_BND_1))) {
         throw new Error(
-            `LIQUIDITY_BND_2 (${LIQUIDITY_BND_2}) must be > LIQUIDITY_BND_1 (${LIQUIDITY_BND_1}) (BasePool.sol:133-134).`
+            `LIQUIDITY_BND_2 (${LIQUIDITY_BND_2}) must be > LIQUIDITY_BND_1 (${LIQUIDITY_BND_1}) (BasePool constructor).`
         )
     }
-    // _minLiquidity >= 1000 (BasePool.sol:136).
+    // _minLiquidity >= 1000.
     if (BigNumber.from(MIN_LIQUIDITY).lt(1000)) {
-        throw new Error(`MIN_LIQUIDITY (${MIN_LIQUIDITY}) must be >= 1000 (BasePool.sol:136).`)
+        throw new Error(`MIN_LIQUIDITY (${MIN_LIQUIDITY}) must be >= 1000 (BasePool constructor).`)
     }
     if (BigNumber.from(MIN_LIQUIDITY).gte(MAX_UINT128)) {
         throw new Error(`MIN_LIQUIDITY (${MIN_LIQUIDITY}) must fit below uint128.max.`)
     }
-    // _minLoan > 0. The constructor does NOT validate minLoan, but minLoan == 0 BRICKS
-    // the (immutable) pool: _addLiquidity requires `totalLpShares < minLoan * BASE`
-    // (BasePool.sol:867), which with minLoan == 0 is `totalLpShares < 0` — always
-    // false — so every nonzero liquidity add reverts "Cannot add liquidity." forever.
+    // _minLoan > 0.
     if (BigNumber.from(MIN_LOAN).lte(0)) {
-        throw new Error(
-            `MIN_LOAN (${MIN_LOAN}) must be > 0: minLoan == 0 bricks the pool ` +
-                `(_addLiquidity requires totalLpShares < minLoan * BASE; BasePool.sol:867).`
-        )
+        throw new Error(`MIN_LOAN (${MIN_LOAN}) must be > 0 (BasePool constructor).`)
     }
     if (BigNumber.from(MIN_LOAN).gt(MAX_UINT128)) {
         throw new Error(`MIN_LOAN (${MIN_LOAN}) must fit uint128 loan accounting.`)
@@ -365,26 +306,16 @@ async function main() {
         throw new Error(
             `R1 (${R1}) is too large for MIN_LOAN (${MIN_LOAN}) and LIQUIDITY_BND_1 ` +
                 `(${LIQUIDITY_BND_1}); the minimum repayment would exceed uint128 ` +
-                `(BasePool.sol:180-191).`
+                `(BasePool constructor).`
         )
     }
-    if (BigNumber.from(MIN_LOAN).gt(MAX_UINT256.div(MONE))) {
-        throw new Error(`MIN_LOAN (${MIN_LOAN}) is too large for the BasePool share bound.`)
-    }
-    // _creatorFee in [0, MAX_FEE]. MAX_FEE = 300*10**14 = 3e16 = 0.03 * 1e18
-    // (BasePool.sol:23,137). envBaseOr uses parseUnits, which ACCEPTS a negative human
-    // decimal ("-0.01" -> negative base value), so the >= 0 floor is enforced here.
-    if (BigNumber.from(CREATOR_FEE).lt(0)) {
-        throw new Error(`CREATOR_FEE (${CREATOR_FEE}) must be >= 0.`)
-    }
+    // _creatorFee <= MAX_FEE = 300*10**14 = 3e16 = 0.03 * 1e18. The loop above rejects
+    // negatives, which parseUnits accepts.
     if (BigNumber.from(CREATOR_FEE).gt(BigNumber.from("30000000000000000"))) {
-        throw new Error(`CREATOR_FEE (${CREATOR_FEE}) must be <= 3e16 (MAX_FEE = 300bps; BasePool.sol:137).`)
+        throw new Error(`CREATOR_FEE (${CREATOR_FEE}) must be <= 3e16 (MAX_FEE = 300bps; BasePool constructor).`)
     }
-    // R1/R2 are also parsed via envBaseOr (parseUnits accepts negatives). The R2 > 0
-    // and R1 > R2 checks above already exclude any negative rate, so no extra floor
-    // is needed for them.
 
-    // -- Controller constructor requires (contracts/Controller.sol:106-110) --
+    // -- Controller constructor requires --
     // Thresholds in (0, THRESHOLD_BASE=10000]; snapshotEvery > 0.
     for (const [n, v] of [
         ["PAUSE_THRESHOLD", PAUSE_THRESHOLD],
@@ -393,27 +324,21 @@ async function main() {
         ["DEWHITELIST_THRESHOLD", DEWHITELIST_THRESHOLD],
     ] as Array<[string, number]>) {
         if (v <= 0 || v > 10000) {
-            throw new Error(`${n} must be in (0, 10000] (Controller.sol:106-109); got ${v}.`)
+            throw new Error(`${n} must be in (0, 10000] (Controller constructor); got ${v}.`)
         }
     }
     if (SNAPSHOT_TOKEN_EVERY <= 0) {
-        throw new Error("SNAPSHOT_TOKEN_EVERY must be > 0 (Controller.sol:110).")
-    }
-    // _lockPeriod has no constructor bound (0 is allowed = no lock); envIntOr already
-    // rejects negatives/non-integers, but assert >= 0 explicitly for the sweep.
-    if (CONTROLLER_LOCK_PERIOD < 0) {
-        throw new Error(`CONTROLLER_LOCK_PERIOD (${CONTROLLER_LOCK_PERIOD}) must be >= 0.`)
+        throw new Error("SNAPSHOT_TOKEN_EVERY must be > 0 (Controller constructor).")
     }
 
     // -- REWARD_COEFFICIENT must fit BasePool's `uint96 _rewardCoefficient` --
-    // (BasePool.sol:119). A value > 2^96-1 would overflow the constructor arg and
-    // make the BasePool deploy revert AFTER the Controller is already on-chain
+    // A value > 2^96-1 would fail to encode AFTER the Controller is already on-chain
     // (orphan). Range-check it here, before any tx.
     const MAX_UINT96 = BigNumber.from(2).pow(96).sub(1) // 79228162514264337593543950335
     if (BigNumber.from(REWARD_COEFFICIENT).lt(0) || BigNumber.from(REWARD_COEFFICIENT).gt(MAX_UINT96)) {
         throw new Error(
             `REWARD_COEFFICIENT (${REWARD_COEFFICIENT}) must be in [0, 2^96-1] (${MAX_UINT96.toString()}) ` +
-                `to fit BasePool's uint96 _rewardCoefficient (BasePool.sol:119).`
+                `to fit BasePool's uint96 _rewardCoefficient.`
         )
     }
 
@@ -429,23 +354,17 @@ async function main() {
     await assertIsContract("COLL_CCY_TOKEN", COLL_CCY_TOKEN)
     await assertIsContract("VOTE_TOKEN", VOTE_TOKEN)
 
-    // Loan token must be a readable ERC20 (decimals()). The value is informational
-    // here — the loan-denominated econ params are operator-provided raw units — but a
-    // failed read means LOAN_CCY_TOKEN is not the ERC20 the operator thinks it is.
+    // The loan token must be a readable ERC20 with at most 30 decimals (BasePool
+    // constructor); readTokenDecimals enforces both.
     const LOAN_TOKEN_DECIMALS = await readTokenDecimals("LOAN_CCY_TOKEN", LOAN_CCY_TOKEN)
     const VOTE_TOKEN_DECIMALS = await readTokenDecimals("VOTE_TOKEN", VOTE_TOKEN)
     if (VOTE_TOKEN_DECIMALS !== 18) {
         throw new Error(`VOTE_TOKEN decimals (${VOTE_TOKEN_DECIMALS}) must be exactly 18 for Controller rewards.`)
     }
 
-    // Collateral decimals: QUERY on-chain and USE as the BasePool _collTokenDecimals
-    // arg. BasePool.loanTerms scales by `10 ** collTokenDecimals` (BasePool.sol:654),
-    // so a wrong value mis-collateralizes the pool for any non-18-decimal collateral.
+    // The BasePool constructor requires _collTokenDecimals to equal the token's
+    // decimals(); a mismatch would revert createPool after the Controller is deployed.
     const COLL_TOKEN_DECIMALS = await readTokenDecimals("COLL_CCY_TOKEN", COLL_CCY_TOKEN)
-    const collateralScale = BigNumber.from(10).pow(COLL_TOKEN_DECIMALS)
-    if (BigNumber.from(MIN_LIQUIDITY).gt(MAX_UINT256.div(collateralScale.mul(2)))) {
-        throw new Error(`MIN_LIQUIDITY (${MIN_LIQUIDITY}) exceeds the safe collateral-decimal liquidity domain.`)
-    }
     // If the operator set the optional COLL_TOKEN_DECIMALS override, assert it matches
     // the on-chain value (catches a wrong override before any deploy).
     if (COLL_TOKEN_DECIMALS_OVERRIDE !== undefined && COLL_TOKEN_DECIMALS_OVERRIDE !== COLL_TOKEN_DECIMALS) {
@@ -560,7 +479,7 @@ async function main() {
 
     // ---- 2. BasePool through Controller factory ----
     console.log("2. Deploying BasePool through Controller...")
-    const poolCreationTx = await controller.createPool(BasePool.bytecode, encodePoolCreationParams({
+    const poolCreationTx = await controller.createPool(BasePool.bytecode, encodePoolCreationParams(BasePool, {
         tokens: [LOAN_CCY_TOKEN, COLL_CCY_TOKEN],
         collTokenDecimals: COLL_TOKEN_DECIMALS,
         loanTenor: LOAN_TENOR,

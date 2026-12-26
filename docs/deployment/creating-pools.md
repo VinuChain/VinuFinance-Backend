@@ -209,10 +209,7 @@ async function deployPool(config) {
     // then records construction provenance before governance can whitelist it.
     const controller = await ethers.getContractAt("Controller", config.controller);
     const BasePool = await ethers.getContractFactory("BasePool");
-    const encoded = ethers.utils.defaultAbiCoder.encode([
-        "address[]", "uint256", "uint256", "uint256", "uint256[]", "uint256[]",
-        "uint256", "uint256", "uint256", "address", "uint96",
-    ], [
+    const encoded = BasePool.interface.encodeDeploy([
         config.tokens, config.collTokenDecimals, config.loanTenor,
         config.maxLoanPerColl, config.rs, config.liquidityBnds, config.minLoan,
         config.creatorFee, config.minLiquidity, controller.address, config.rewardCoefficient,
