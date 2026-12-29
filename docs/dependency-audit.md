@@ -48,17 +48,21 @@ tests can run.
 | Hardhat `adm-zip` | 0.6.1 | compile and deployment rehearsal |
 | Hardhat Verify `undici` | 6.29.1 | network registration check |
 | Ethers provider `ws` | 8.23.3 | Hardhat and reconciler suites |
-| Hardhat → Mocha → `minimatch` | 11.0.30 | Mocha CLI file exclusion |
-| Hardhat → Mocha → `glob` and `hardhat-gas-reporter` → `glob` | 15.0.19 | Mocha CLI discovery and gas report merging |
+| `hardhat>mocha>minimatch` | 11.0.30 | Mocha CLI file exclusion |
+| `hardhat>mocha>glob` and `hardhat-gas-reporter>glob` | 15.0.19 | Mocha CLI discovery and gas report merging |
 
 The three scoped resolutions for [#25](https://github.com/VinuChain/VinuFinance-Backend/issues/25)
 replace `glob` 10 and `minimatch` 9 in the affected development tools. Mocha
 and the gas reporter share `glob` 15.0.19, which uses `minimatch` 11.0.30.
 The versions used by `solidity-coverage` stay within their original ranges.
+Both patched packages exclude Node.js 21. Use Node.js 22 for development to
+match CI. The production dependency graph and runtime requirement are unchanged.
+
 Yarn warns because the overrides exceed the tools' declared ranges. When
-upstream releases accept patched versions, remove the corresponding overrides,
-check the paths with `yarn why glob` and `yarn why minimatch`, and rerun the
-audits and compatibility tests.
+upstream releases accept patched versions, remove the corresponding overrides
+and their version assertions in `scripts/dependency_globs.test.js`. Keep the
+CLI tests, check the paths with `yarn why glob` and `yarn why minimatch`, and
+rerun the audits and compatibility tests.
 
 The lockfile also pins patched `cookie`, `diff`, `uuid`, `pbkdf2` (3.1.7), and affected `bn.js`
 paths. Runtime code uses HTTP RPC and does not expose WebSocket, ZIP, or compiler
