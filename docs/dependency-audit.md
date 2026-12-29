@@ -69,20 +69,28 @@ paths. Runtime code uses HTTP RPC and does not expose WebSocket, ZIP, or compile
 temporary-file inputs to users. Operators must still inspect the complete audit
 report whenever a dependency or advisory changes.
 
-For a reproducible local check:
+Run the local checks in a subshell so the error settings and cleanup trap
+stay local to the audit. Yarn exits nonzero even for low findings. The gates
+read both reports and apply the severity policy.
 
 ```bash
-yarn install --frozen-lockfile
-yarn check --integrity
-node --test scripts/audit_gate.test.js scripts/dependency_globs.test.js
-audit_dir="$(mktemp -d)"
-set +e
-yarn audit --groups dependencies --json > "$audit_dir/production.jsonl"
-yarn audit --json > "$audit_dir/full.jsonl"
-set -e
-node scripts/audit_gate.js "$audit_dir/production.jsonl" production
-node scripts/audit_gate.js "$audit_dir/full.jsonl" full
+(
+  set -e
+  yarn install --frozen-lockfile
+  yarn check --integrity
+  node --test scripts/audit_gate.test.js scripts/dependency_globs.test.js
+
+  audit_dir="$(mktemp -d)" || exit 1
+  trap 'rm -f -- "$audit_dir/production.jsonl" "$audit_dir/full.jsonl"
+        rmdir -- "$audit_dir"' EXIT
+  set +e
+  yarn audit --groups dependencies --json > "$audit_dir/production.jsonl"
+  yarn audit --json > "$audit_dir/full.jsonl"
+  set -e
+  node scripts/audit_gate.js "$audit_dir/production.jsonl" production
+  node scripts/audit_gate.js "$audit_dir/full.jsonl" full
+)
 ```
 
-Use a private temporary directory for the audit reports. Never commit audit
-output, credentials, or explorer API keys.
+The subshell removes its private reports on exit. Never commit audit output,
+credentials, or explorer API keys.

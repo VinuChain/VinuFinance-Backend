@@ -12,7 +12,7 @@ function fixtureDirectory(t) {
   return directory;
 }
 
-test("Hardhat's Mocha discovers specs by glob and excludes ignored files", (t) => {
+test("the Mocha CLI bundled with Hardhat discovers specs by glob and excludes ignored files", (t) => {
   const directory = fixtureDirectory(t);
   // Resolve from Hardhat, since solidity-coverage installs a different Mocha.
   const fromHardhat = createRequire(require.resolve("hardhat"));
