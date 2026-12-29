@@ -4,7 +4,9 @@ This guide explains how to set up a local development environment for VinuFinanc
 
 ## Prerequisites
 
-- Node.js v20+ and Corepack/Yarn 1.22.22
+- Node.js 22 is recommended to match CI. The development tools `glob` and
+  `minimatch` exclude Node.js 21.
+- Corepack and Yarn 1.22.22
 - Git
 
 ## Setup

@@ -21,8 +21,11 @@ test("Hardhat's Mocha discovers specs by glob and excludes ignored files", () =>
 });
 
 test("the gas reporter merges both JSON reports selected by a wildcard", () => {
-  // Use a local network without starting the project's 2,000 test accounts.
-  writeFileSync(join(directory, "hardhat.config.cjs"), 'require("hardhat-gas-reporter");');
+  // Select this config explicitly. Hardhat otherwise prefers the parent TypeScript config.
+  writeFileSync(join(directory, "hardhat.config.cjs"), `
+    require("hardhat-gas-reporter");
+    module.exports = { networks: { hardhat: { accounts: [] } } };
+  `);
   for (const gas of [21000, 42000]) {
     const report = {
       toolchain: "hardhat",
@@ -35,7 +38,8 @@ test("the gas reporter merges both JSON reports selected by a wildcard", () => {
   const manifest = require.resolve("hardhat/package.json");
   const hardhat = join(dirname(manifest), require(manifest).bin.hardhat);
   execFileSync(process.execPath, [
-    hardhat, "--network", "hardhat", "hhgas:merge", "--output", output, "report-*.json",
+    hardhat, "--config", "hardhat.config.cjs", "--network", "hardhat",
+    "hhgas:merge", "--output", output, "report-*.json",
   ], { cwd: directory, timeout: 60000 });
   const merged = JSON.parse(readFileSync(output, "utf8"));
   assert.deepEqual(merged.data.deployments[0].gasData, [21000, 42000]);
