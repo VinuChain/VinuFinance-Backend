@@ -219,41 +219,12 @@ See [EmergencyWithdrawal Reference](../reference/contracts/emergency-withdrawal.
 underflow, fixed in this source. The immutable legacy mainnet pools predate that
 fix; see [Legacy VinuChain deployment](../deployment/legacy-vinuchain.md).
 
-## Bug Bounty
+## Reporting security concerns
 
-### Scope
-
-- BasePool.sol
-- Controller.sol
-- MultiClaim.sol
-- EmergencyWithdrawal.sol
-- All interface contracts
-
-### Rewards
-
-| Severity | Reward |
-|----------|--------|
-| Critical | Up to $50,000 |
-| High | Up to $10,000 |
-| Medium | Up to $2,000 |
-| Low | Up to $500 |
-
-### Reporting
-
-Report vulnerabilities to: security@vinufinance.io
-
-Include:
-1. Detailed description
-2. Steps to reproduce
-3. Potential impact
-4. Suggested fix (optional)
-
-### Rules
-
-- First reporter receives reward
-- Public disclosure only after fix
-- No exploitation of live contracts
-- Good faith effort to report privately
+VinuFinance has no bug bounty. To report a security concern,
+[open a GitHub issue](https://github.com/VinuChain/VinuFinance-Backend/issues)
+asking the maintainers for a private reporting channel. Keep all details
+of the concern out of the issue and off social media.
 
 ## Related
 

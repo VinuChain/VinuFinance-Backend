@@ -1,5 +1,8 @@
 # Introduction
 
+VinuFinance is moving to [VinuSwap lending](https://vinuswap.org/lend).
+The `vinufinance.io` and `vinufinance.app` domains are being retired.
+
 VinuFinance is a decentralized lending protocol on VinuChain that enables **Zero Liquidation Loans**: borrowers are never liquidated.
 
 ## What is VinuFinance?
