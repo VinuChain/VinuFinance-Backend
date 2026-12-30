@@ -45,7 +45,7 @@ When a borrower does not repay their loan by the expiry time. The collateral is 
 ## E
 
 ### Expiry
-The timestamp after which a loan can no longer be repaid. If the borrower doesn't repay before expiry, they forfeit their collateral.
+The last block timestamp at which the borrower can repay. LPs can claim forfeited collateral only after this timestamp.
 
 ### EmergencyWithdrawal
 A helper contract allowing approved escrows to withdraw LP funds in emergency situations.
@@ -91,10 +91,10 @@ Tokens representing an LP's proportional ownership of a pool's liquidity and cla
 The maximum amount of loan currency that can be borrowed per unit of collateral.
 
 ### MinLiquidity
-The minimum amount of liquidity that must remain in a pool. Ensures the pool can always function.
+The reserve the pool excludes when calculating available liquidity and withdrawal amounts.
 
 ### MIN_LPING_PERIOD
-The minimum time (120 seconds) between adding and removing liquidity. Prevents flash loan attacks.
+The 120-second wait before removing liquidity. A deposit or reinvestment that mints shares resets `earliestRemove` for the whole LP position.
 
 ### MIN_TENOR
 The minimum loan duration (86,400 seconds = 1 day).
@@ -158,7 +158,7 @@ The sum of all LP shares across all liquidity providers in a pool.
 ## V
 
 ### Veto Holder
-An address with power to approve or reject pool whitelist proposals. Provides security check for new pools.
+An address that can approve or withdraw approval for whitelist proposals. A zero address disables the approval requirement.
 
 ### Vote Token
 The token staked in the Controller to participate in governance and earn protocol revenue.
@@ -169,7 +169,7 @@ The number of votes a user can cast, equal to their staked vote token balance.
 ## W
 
 ### Whitelist
-A pool must be whitelisted by the Controller to accept deposits, lend, reinvest claims and distribute LP rewards. Requires governance vote and veto holder approval.
+A pool must be whitelisted by the Controller to accept deposits, lend, reinvest claims and distribute LP rewards. This takes a governance vote and, if a veto holder is set, that holder’s approval.
 
 ### WVC
 Wrapped VinuChain - The wrapped version of VinuChain's native token (VC).

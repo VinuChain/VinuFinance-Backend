@@ -10,30 +10,14 @@ Unlike traditional DeFi lending protocols (Aave, Compound), VinuFinance implemen
 |---------------------|-------------|
 | Variable loan terms | Fixed loan tenor |
 | Can be liquidated if collateral falls | Never liquidated |
-| Must monitor health factor | Must repay before expiry |
+| Must monitor health factor | Repay by expiry to recover collateral |
 | Partial liquidations possible | Binary outcome: repay or forfeit |
 
 ### How It Works
 
 1. **Borrower pledges collateral** (e.g., WVC)
 2. **Receives loan** in loan currency (e.g., USDT)
-3. **At expiry**, borrower either:
-   - **Repays** loan + interest → gets collateral back
-   - **Defaults** → forfeits collateral to LPs
-
-```
-Timeline:
-├─────────────────────────────────────────────────────────────────┤
-│  Borrow                                           Expiry        │
-│    │                                                │           │
-│    ▼                                                ▼           │
-│  Pledge collateral                    Option A: Repay loan      │
-│  Receive loan                         → Reclaim collateral      │
-│                                                                 │
-│                                       Option B: Don't repay     │
-│                                       → Collateral to LPs       │
-└─────────────────────────────────────────────────────────────────┘
-```
+3. **Repay** after the borrowing timestamp and by expiry, inclusive, to recover collateral. Otherwise LPs can claim the collateral after expiry.
 
 ## Liquidity Providers (LPs)
 

@@ -123,7 +123,8 @@ Removes liquidity by burning LP shares. The tokens go to the caller.
 
 **Reverts if:**
 - `numShares` exceeds LP's balance
-- Called before `earliestRemove` timestamp
+- Called before `earliestRemove`, set 120 seconds after the latest deposit or reinvestment that minted shares
+- The shares would return zero from `totalLiquidity - minLiquidity` after rounding down
 - Sender not approved
 
 ---
@@ -200,7 +201,8 @@ Repays a loan to reclaim collateral.
 - Loan index invalid
 - Called after expiry
 - Already repaid
-- Repay in same block as borrow
+- Repayment has the same timestamp as borrowing
+- An approved delegate names a collateral recipient other than the borrower
 
 ---
 

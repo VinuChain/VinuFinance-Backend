@@ -312,7 +312,7 @@ await controller.createProposal(
     Math.floor(Date.now() / 1000) + 86400
 );
 
-// Vote with majority
+// The Controller uses the configured pauseThreshold.
 await controller.vote(proposalIdx);
 ```
 
