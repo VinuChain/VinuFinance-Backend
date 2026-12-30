@@ -1038,7 +1038,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Updates the LP's share history without changing the shares used for past loans.
+     * @notice Updates the LP's share history and preserves the share counts needed for unclaimed loans.
      *
      * @param _lpInfo Struct of the info for the current LP
      * @param _newLpShares Amount of new LP shares to add/remove from current LP position
