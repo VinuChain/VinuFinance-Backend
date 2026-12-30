@@ -146,9 +146,11 @@ yarn test:foundry
 
 ## Non-zero reward coefficient (audit finding T1)
 
-The inherited core suite historically ran with `REWARD_COEFFICIENT='0'`, so the
-pools that use this default never requested a reward. `test/pool.spec.ts` now reads
-the coefficient from the `REWARD_COEFFICIENT` env var (default `'0'`), and CI runs
-the suite twice (0 and `1e15`). Few of these pools request a reward in the second
-run either: they get their first liquidity at time 0, and BasePool counts no reward
-time from there ([#47](https://github.com/VinuChain/VinuFinance-Backend/issues/47)).
+The core Hardhat tests used to deposit at timestamp zero, which `BasePool`
+treats as an unset reward timestamp. The first interval earned nothing even
+with rewards enabled ([#47](https://github.com/VinuChain/VinuFinance-Backend/issues/47)).
+
+`test/pool.spec.ts` now starts the core deposits at timestamp 1. CI runs the
+suite with raw `REWARD_COEFFICIENT` values of 0 and `10^15`. Both runs check
+the LP's credited reward after a withdrawal, a claim and a reinvested claim.
+The dedicated reward tests and deployment rehearsal use their own coefficients.
