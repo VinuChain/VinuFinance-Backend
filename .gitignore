@@ -3,6 +3,9 @@ node_modules
 coverage
 coverage.json
 
+# Hardhat must resolve its local installation from the CLI test fixture.
+/scripts/.dependency-globs-*/
+
 #Hardhat files
 cache
 artifacts

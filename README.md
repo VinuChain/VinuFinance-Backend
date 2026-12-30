@@ -11,9 +11,9 @@ corepack enable
 yarn install --frozen-lockfile
 ```
 
-The repository pins Yarn 1.22.22 via `package.json#packageManager` and
-requires Node.js 20 or newer. [Local development](docs/guides/local-development.md)
-covers the pinned compiler settings, tests and Foundry.
+Use Node.js 22 to match CI. The repository pins Yarn 1.22.22 via
+`package.json#packageManager`. [Local development](docs/guides/local-development.md)
+covers tool compatibility, the pinned compiler settings, tests and Foundry.
 
 # Running Tests
 

@@ -113,6 +113,9 @@ jobs:
       - name: Test dependency audit policy
         run: node --test scripts/audit_gate.test.js
 
+      - name: Check glob compatibility in Mocha and the gas reporter
+        run: node --test scripts/dependency_globs.test.js
+
       - name: Validate VinuExplorer chain registration (no submission)
         run: yarn verify:network
 
