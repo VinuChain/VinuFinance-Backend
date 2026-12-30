@@ -79,11 +79,9 @@ contract MultiClaim is ReentrancyGuard {
             );
         }
 
-        // Transfer the loan currency to the user
         uint256 loanCcyBalanceAfter = loanCcyToken.balanceOf(address(this));
         uint256 loanCcyBalanceDiff = _exactDelta(loanCcyBalanceBefore, loanCcyBalanceAfter);
 
-        // Transfer the collateral currency to the user
         uint256 collCcyBalanceAfter = collCcyToken.balanceOf(address(this));
         uint256 collCcyBalanceDiff = _exactDelta(collCcyBalanceBefore, collCcyBalanceAfter);
 

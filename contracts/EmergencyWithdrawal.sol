@@ -109,7 +109,6 @@ contract EmergencyWithdrawal is ReentrancyGuard {
 
         (IERC20 token, , , , , , , , ) = _pool.getPoolInfo();
 
-        // Store the amount of tokens before the withdraw
         uint256 amountBefore = token.balanceOf(address(this));
 
         // Read only the current entitlement. Full LP history can be attacker-grown
@@ -119,13 +118,10 @@ contract EmergencyWithdrawal is ReentrancyGuard {
         uint128 shares = uint128(currentShares);
         require(shares > 0, "No shares");
 
-        // Withdraw all shares
         _pool.removeLiquidity(_onBehalfOf, shares);
 
-        // Store the amount of tokens after the withdrawal
         uint256 amountAfter = token.balanceOf(address(this));
 
-        // Calculate the amount of tokens to transfer
         require(amountAfter >= amountBefore, "Unsupported token behavior.");
         uint256 amount = amountAfter - amountBefore;
 
