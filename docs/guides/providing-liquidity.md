@@ -35,7 +35,7 @@ Each pool has specific parameters:
 | Loan Currency | Token you'll deposit (e.g., USDT) |
 | Collateral Currency | Token borrowers pledge (e.g., WVC) |
 | Loan Tenor | Duration of loans |
-| Interest Rates | Current rates based on utilization |
+| Interest Rates | Rates based on available liquidity |
 | Min Loan | Smallest loan allowed |
 
 ### 2. Approve Token Spending
@@ -92,7 +92,7 @@ After depositing, your position is tracked via LP shares:
 
 ## Minimum Locking Period
 
-**Important:** After depositing, you must wait at least **120 seconds** before removing liquidity. This prevents flash loan attacks.
+A deposit or claim reinvestment that mints shares resets `earliestRemove` for the entire position. You can remove shares starting **120 seconds** after that block's timestamp, provided the payout above `minLiquidity` is positive.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐

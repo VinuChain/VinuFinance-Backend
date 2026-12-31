@@ -1,18 +1,6 @@
 # Security
 
-This document covers security considerations for VinuFinance protocol.
-
-## Security Model
-
-### Design Philosophy
-
-VinuFinance is designed with security as a primary concern:
-
-1. **Simplicity** - Minimal attack surface through focused functionality
-2. **Isolation** - Each pool operates independently
-3. **Time-locks** - Minimum periods prevent flash loan exploits
-4. **Access Control** - Role-based permissions for sensitive functions
-5. **Pausability** - Emergency stop capability via governance
+This page covers the current source. The live pools run older contracts, which [behave differently](../README.md#current-source-and-live-pools).
 
 ## Contract Security
 
@@ -27,21 +15,10 @@ VinuFinance is designed with security as a primary concern:
 
 #### Safety Mechanisms
 
-1. **Minimum LP Period** (120 seconds)
-   - Prevents flash loan attacks on LP shares
-   - Cannot remove liquidity immediately after adding
-
-2. **Minimum Loan Tenor** (86,400 seconds)
-   - Ensures meaningful loan duration
-   - Prevents same-block borrow/default attacks
-
-3. **Slippage Protection**
-   - `_minLoan` and `_maxRepay` parameters
-   - Protects against sandwich attacks
-
-4. **Deadline Validation**
-   - Transactions revert if deadline passed
-   - Prevents stale transactions from executing
+- **Withdrawals.** Adding liquidity or minting shares through reinvestment sets `earliestRemove` for the whole LP position to 120 seconds after that block's timestamp.
+- **Repayment.** The minimum loan tenor is 86,400 seconds. Full repayment is possible after the borrowing timestamp through the expiry timestamp, inclusive.
+- **Borrow limits.** The pool rejects a loan below `_minLoanLimit` or a repayment amount above `_maxRepayLimit`.
+- **Deadlines.** Deposits, borrowing and claim reinvestment revert if the block timestamp exceeds `_deadline`.
 
 ### Controller
 
@@ -49,23 +26,15 @@ VinuFinance is designed with security as a primary concern:
 
 | Function | Protection |
 |----------|------------|
-| `requestTokenDistribution()` | Only whitelisted pools |
+| `requestTokenDistribution()`, `requestTokenDistributionExact()` | Only whitelisted pools |
 | `transferVetoPower()` | Only current veto holder |
 | `setVetoHolderApproval()` | Only veto holder |
 
 #### Governance Safeguards
 
-1. **Veto Power**
-   - Whitelisting requires veto approval
-   - Prevents malicious reward distributions
+Each action has its own [voting threshold](../reference/contracts/controller.md#governance-thresholds). The Controller rounds the required vote count up to the next whole unit when the calculation has a remainder.
 
-2. **Snapshot System**
-   - Sub-timestamp prevents same-block manipulation
-   - Accurate balance tracking for revenue distribution
-
-3. **Proposal Deadlines**
-   - Time-bounded voting windows
-   - Prevents indefinite proposal accumulation
+To whitelist a pool, the Controller checks that it created the pool and that the pool still points to it. If `vetoHolder` is nonzero, the holder must also approve the proposal in the current veto epoch.
 
 ## Known Risks
 
@@ -91,39 +60,21 @@ Large deposits/withdrawals can affect interest rates.
 
 #### Liquidity Risk
 
-Large withdrawals may temporarily impact available liquidity.
-
-**Mitigation:**
-- Liquidity is only locked in active loans
-- Minimum liquidity checks in some operations
-- LP share system ensures fair distribution
+An LP can withdraw only their share of `totalLiquidity - minLiquidity`. Loans reduce this balance. LPs [claim](../guides/claiming.md) repayments or forfeited collateral separately.
 
 ### Technical Risks
 
 #### Smart Contract Bugs
 
-Undiscovered vulnerabilities may exist.
+The contracts may contain undiscovered vulnerabilities.
 
-**Mitigation:**
-- Code review and testing
-- Simple, auditable architecture
-- Pause mechanism for emergencies
+#### Collateral Pricing
 
-#### Oracle-Free Design
-
-VinuFinance does not use price oracles, eliminating oracle manipulation risks but introducing different tradeoffs.
-
-**Tradeoff:**
-- No oracle = no oracle attacks
-- But: maxLoanPerColl is static, not dynamic based on prices
+The pool uses a fixed `maxLoanPerColl` parameter. It does not track changes in the market price of the collateral.
 
 #### Reentrancy
 
-External calls in repay and claim functions.
-
-**Mitigation:**
-- Every function that moves tokens is `nonReentrant`
-- Tested against reentrancy attacks
+`BasePool.repay` and `BasePool.claim` both make external token calls and use `nonReentrant`.
 
 ## Security Best Practices
 
@@ -146,7 +97,7 @@ External calls in repay and claim functions.
 
 1. **Calculate break-even** - Know when repaying makes sense
 2. **Set reminders** - Track loan expiry dates
-3. **Use slippage protection** - Set appropriate minLoan and maxRepay
+3. **Set borrow limits** using `_minLoanLimit` and `_maxRepayLimit`.
 
 ### For Operators
 
@@ -168,23 +119,11 @@ External calls in repay and claim functions.
 
 ### Pausing a Pool
 
-If a vulnerability is discovered:
+Create a PAUSE proposal targeting the pool. With vote tokens deposited, the Controller executes it when the total at a vote reaches at least `voteTokenTotalSupply × pauseThreshold / 10,000`, rounded up. Votes count through the proposal deadline. See [Governance](../guides/governance.md#execution).
 
-1. **Create PAUSE proposal** via Controller
-2. **Vote with majority** to reach threshold
-3. **Borrowing, deposits and claim reinvestment stop** immediately on execution
-4. **Existing loans** can still be repaid
-5. **LPs can remove liquidity** and claim without reinvesting
+A paused pool blocks new loans, deposits and claim reinvestment. Borrowers can still repay on time. LPs can remove eligible liquidity and claim without reinvesting.
 
-```javascript
-// Emergency pause
-await controller.createProposal(
-    poolAddress,
-    0,  // PAUSE
-    Math.floor(Date.now() / 1000) + 3600  // 1 hour deadline
-);
-await controller.vote(proposalIdx);
-```
+On the live pools, a pause stops only borrowing, and votes must exceed the threshold.
 
 ### Emergency Withdrawal
 
@@ -196,22 +135,16 @@ See [EmergencyWithdrawal Reference](../reference/contracts/emergency-withdrawal.
 
 ## Audit Status
 
-### Code Review
-
-| Item | Status |
-|------|--------|
-| BasePool | Reviewed |
-| Controller | Reviewed |
-| MultiClaim | Reviewed |
-| EmergencyWithdrawal | Reviewed |
-
 ### Test Coverage
 
-| Contract | Coverage |
-|----------|----------|
-| BasePool | >90% |
-| Controller | >90% |
-| Helpers | >85% |
+The [coverage check](../../scripts/check_coverage.js) applies these minimums to **line and statement coverage separately** for each file.
+
+| Contract tested | Minimum for each metric |
+|-----------------|-------------------------|
+| `BasePool_parsed.sol`, `Controller_parsed.sol` | 90% |
+| `EmergencyWithdrawal.sol`, `MultiClaim.sol` | 85% |
+
+The first two files are preprocessed test builds. See individual CI runs for measured coverage. These checks do not establish an independent audit.
 
 ### Known Issues
 

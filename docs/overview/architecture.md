@@ -116,25 +116,25 @@ EmergencyWithdrawal
 
 ```
     ┌─────────────────────────────────────────────────────────────────────────┐
-    │                         Controller Governance                            │
+    │                         Controller Governance                           │
     ├─────────────────────────────────────────────────────────────────────────┤
     │                                                                         │
     │  1. User deposits vote tokens                                           │
-    │     depositVoteToken() ──► voteTokenBalance[user] += amount            │
+    │     depositVoteToken() ──► voteTokenBalance[user] += amount             │
     │                                                                         │
     │  2. User creates proposal                                               │
     │     createProposal(target, action, deadline)                            │
     │     Actions: PAUSE, UNPAUSE, WHITELIST, DEWHITELIST                     │
     │                                                                         │
     │  3. Users vote on proposal                                              │
-    │     vote(proposalIdx) ──► totalVotes += votingPower                    │
+    │     vote(proposalIdx) ──► totalVotes += votingPower                     │
     │                                                                         │
-    │  4. If threshold reached, proposal executes                             │
+    │  4. A vote or veto decision checks whether the proposal can execute.    │
     │     PAUSE/UNPAUSE: pool.pause() or pool.unpause()                       │
-    │     WHITELIST: poolWhitelisted[pool] = true                            │
-    │     DEWHITELIST: poolWhitelisted[pool] = false                         │
+    │     WHITELIST: poolWhitelisted[pool] = true                             │
+    │     DEWHITELIST: poolWhitelisted[pool] = false                          │
     │                                                                         │
-    │  Note: WHITELIST requires veto holder approval                          │
+    │  WHITELIST checks the pool and, if a veto holder is set, its approval.  │
     │                                                                         │
     └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -172,7 +172,7 @@ EmergencyWithdrawal
 
 | Variable | Type | Description |
 |----------|------|-------------|
-| `totalLiquidity` | `uint256` | Total available liquidity |
+| `totalLiquidity` | `uint256` | Total pool liquidity, including the `minLiquidity` reserve |
 | `totalLpShares` | `uint128` | Total LP shares outstanding |
 | `loanIdx` | `uint256` | Current loan index counter |
 | `addrToLpInfo` | `mapping` | LP information per address |

@@ -1,6 +1,6 @@
 # FAQ
 
-Frequently asked questions about VinuFinance.
+These answers describe the [current source](../README.md#current-source-and-live-pools). The live pools run an older version.
 
 ## General
 
@@ -20,7 +20,7 @@ VinuFinance is a decentralized lending protocol on VinuChain that offers **Zero 
 
 ### Is VinuFinance audited?
 
-The contracts are based on Myso Finance v1 with additional features. See [Security](security.md) for audit status.
+This repository does not include an independent audit report. The checks listed under [Audit Status](security.md#audit-status) are not a substitute for one.
 
 ### What blockchain is VinuFinance on?
 
@@ -32,16 +32,16 @@ VinuFinance is deployed on **VinuChain** (Chain ID: 207). The live pools run an 
 
 1. You pledge collateral to the pool
 2. You receive a fixed-term loan with predetermined repayment amount
-3. Before expiry: Repay to get your collateral back
-4. After expiry: Your collateral is forfeited to LPs, you keep the loan
+3. Repay in full by expiry to reclaim your collateral
+4. After expiry, LPs can claim the collateral on an unpaid loan
 
 ### What happens if I don't repay?
 
-Your collateral is distributed to liquidity providers. You keep the borrowed tokens. There's no additional penalty, debt, or reputation impact.
+You keep the borrowed tokens. Once the expiry timestamp has passed, LPs can claim their shares of the collateral.
 
 ### Can I repay early?
 
-Yes! You can repay anytime before the loan expires. The repayment amount is fixed from the start - no early repayment penalty.
+Yes. The block timestamp must be later than the borrowing timestamp and can equal the expiry timestamp. Repaying early costs the same fixed amount.
 
 ### Can I repay partially?
 
@@ -53,7 +53,7 @@ Each pool has its own minimum loan amount (minLoan). Check the pool parameters b
 
 ### How is the interest rate determined?
 
-Interest rates are calculated at borrow time based on pool utilization. Higher utilization = higher rates. The rate is fixed for your loan's duration.
+The pool fixes the repayment amount when you borrow. It uses [available liquidity](../guides/borrowing.md#interest-rate-dynamics) above the `minLiquidity` reserve both before and after the loan to calculate the rate.
 
 ### What if the pool is paused?
 
@@ -83,11 +83,11 @@ Your Return = (Your Shares / Total Shares) × Loan Returns
 
 ### Can I withdraw anytime?
 
-You can remove your shares any time after the 120-second minimum period. You receive your share of the pool's unlent liquidity above its `minLiquidity` reserve. Your part of the loans made while you held shares stays claimable once they settle.
+Once the waiting period ends, you can burn shares for your portion of the unlent liquidity above `minLiquidity`. The payout must be positive. You can still claim proceeds from loans made while you held shares once they settle.
 
 ### What's the minimum lock period?
 
-120 seconds after depositing. This prevents flash loan attacks.
+Each deposit or claim that mints new shares resets `earliestRemove` for the entire LP position to the block timestamp plus 120 seconds.
 
 ### How do I claim my earnings?
 
@@ -95,7 +95,7 @@ Call the `claim` function with the loan indices you want to claim from. See [Cla
 
 ### Should I reinvest my claims?
 
-Reinvesting (`_isReinvested = true`) compounds your returns by automatically adding claimed repayments back to your LP position. It saves gas compared to claim + deposit separately.
+Set `_isReinvested` to `true` to add eligible repayments to your LP position. This requires an unpaused, whitelisted pool, permission to add liquidity and a valid deadline. If the pool cannot add a repayment, for example because it is below `minLiquidity / 1000`, the caller receives it instead and the withdrawal timer stays unchanged.
 
 ## For Governance Participants
 
@@ -116,7 +116,7 @@ Deposit governance tokens and claim your share of accumulated fees via `claimTok
 
 ### What is the veto holder?
 
-A special address that must approve WHITELIST proposals. This provides an extra safety layer for reward distribution.
+When `vetoHolder` is nonzero, a WHITELIST proposal also needs that holder's approval. [Transferring veto power](../guides/governance.md#transfer-veto-power) invalidates prior approvals.
 
 ## Technical
 
@@ -161,7 +161,7 @@ Your transaction deadline has expired. Submit a new transaction with a future de
 
 ### "Too early to remove"
 
-You must wait at least 120 seconds after depositing before removing liquidity.
+Check `earliestRemove` in `getLpInfo(address)`. The wait ends when the block timestamp reaches that value.
 
 ### A claim fails
 

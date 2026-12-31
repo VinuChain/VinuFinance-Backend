@@ -17,7 +17,7 @@ VinuFinance offers **Zero Liquidation Loans**:
 │                                                                  │
 │  Pledge Collateral ──► Receive Loan ──► Choose Your Path:       │
 │                                                                  │
-│       Path A: Repay before expiry → Get collateral back         │
+│       Path A: Repay by expiry → Get collateral back             │
 │       Path B: Don't repay → Forfeit collateral to LPs           │
 │                                                                  │
 │  Either way: NO LIQUIDATION, NO MARGIN CALLS                     │
@@ -36,7 +36,7 @@ Each pool determines:
 | `maxLoanPerColl` | Maximum loan per unit of collateral |
 | `loanTenor` | Loan duration (e.g., 30 days) |
 | `minLoan` | Minimum loan amount |
-| Interest Rate | Dynamic rate based on pool utilization |
+| Interest Rate | Dynamic rate based on available liquidity |
 
 ### Loan Calculation
 
@@ -58,7 +58,7 @@ Before borrowing, query the terms you'll receive:
     uint128 repaymentAmount,  // What you'll owe
     uint128 pledgeAmount,     // Collateral locked after the fee
     uint256 creatorFee,       // Protocol fee (legacy ABI name)
-    uint256 totalLiquidity    // Available liquidity
+    uint256 totalLiquidity    // Includes the minimum liquidity reserve
 ) = pool.loanTerms(collateralAmount);
 ```
 
@@ -103,7 +103,7 @@ function borrow(
 **Parameters explained:**
 
 - `_minLoanLimit`: Protects against receiving less than expected (slippage protection)
-- `_maxRepayLimit`: Protects against paying more interest than expected
+- `_maxRepayLimit` caps the total repayment, including interest.
 
 **Example:**
 ```javascript
@@ -146,9 +146,9 @@ const loanInfo = await pool.loanIdxToLoanInfo(loanIdx);
 
 ## Repaying Your Loan
 
-### Before Expiry
+### Repayment Window
 
-To reclaim your collateral, repay before the loan expires:
+The block timestamp must be later than the borrowing timestamp. You can repay through the expiry timestamp, inclusive.
 
 ```solidity
 function repay(
@@ -171,37 +171,15 @@ await pool.repay(loanIdx, myAddress);
 
 ### Partial Repayment
 
-**Note:** Partial repayment is not supported. You must repay the full amount to reclaim your collateral.
+The pool collects the full repayment amount in one call.
 
 ### After Expiry
 
-If you don't repay before expiry:
-- Your collateral is forfeited to LPs
-- You keep the loan tokens
-- **No further action required from you**
-
-```
-┌────────────────────────────────────────────────────────────┐
-│                      Loan Timeline                          │
-├────────────────────────────────────────────────────────────┤
-│                                                             │
-│  Borrow ──────────────────────────────► Expiry             │
-│    │                                       │                │
-│    │    ◄── Can repay anytime ──►         │                │
-│    │                                       │                │
-│    │                                       ▼                │
-│    │                              Collateral forfeited      │
-│    │                              (LPs can claim it)        │
-│    │                                                        │
-│    ▼                                                        │
-│  Repaid: Get collateral back                               │
-│                                                             │
-└────────────────────────────────────────────────────────────┘
-```
+Once the expiry timestamp has passed, you keep the borrowed tokens and LPs can claim the collateral on an unpaid loan.
 
 ## Delegated Repayment
 
-Others can repay on your behalf if you've approved them:
+An approved delegate can repay from their own balance. They must name the borrower as the collateral recipient. On the [live pools](../README.md#current-source-and-live-pools), a delegate can send the collateral to itself instead, so approve only an address you trust with it.
 
 ```solidity
 // Approve another address to repay for you
@@ -284,7 +262,7 @@ can still remove liquidity or claim settled loans without reinvesting.
 ## Best Practices
 
 1. **Check Terms First** - Always call `loanTerms()` before borrowing
-2. **Set Slippage Protection** - Use appropriate `_minLoan` and `_maxRepay`
+2. **Set borrow limits** with `_minLoanLimit` and `_maxRepayLimit`.
 3. **Monitor Expiry** - Set reminders for loan expiration
 4. **Calculate Break-Even** - Know at what collateral price repaying makes sense
 5. **Consider Gas** - Factor in gas costs for repayment transaction

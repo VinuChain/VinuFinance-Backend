@@ -58,9 +58,7 @@ controller.createProposal(
 );
 ```
 
-**Requirements:**
-- Target must be a valid pool address
-- Deadline must be in the future
+Use the pool as the proposal target. The deadline must be at least the current block timestamp.
 
 ### Voting
 
@@ -84,36 +82,31 @@ This withdraws your votes from the proposal.
 
 ### Execution
 
-Proposals execute automatically when:
+When a vote or veto decision triggers a check, the Controller compares the votes with the [configured threshold](../reference/contracts/controller.md#governance-thresholds) using the current deposited supply. It rounds fractional requirements up. Execution requires a nonzero supply and can happen only once, up to and including the deadline.
 
-1. **Threshold reached** - Votes reach the required share of all staked vote tokens
-2. **Deadline not passed** - Must execute before deadline
-3. **Not already executed** - Can only execute once
-
-**For WHITELIST:**
-- The veto holder must also approve, unless the veto holder is the zero address
+For WHITELIST, the pool must be registered with and bound to the Controller. If the veto holder is set, it must approve in the current veto epoch.
 
 ## Governance Flow
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    Proposal Lifecycle                            │
+│                    Proposal Lifecycle                           │
 ├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  1. CREATE                                                       │
+│                                                                 │
+│  1. CREATE                                                      │
 │     └─► Proposer creates proposal with target, action, deadline │
-│                                                                  │
-│  2. VOTE                                                         │
+│                                                                 │
+│  2. VOTE                                                        │
 │     └─► Token holders vote with their stake                     │
 │     └─► Votes accumulate toward threshold                       │
-│                                                                  │
-│  3. EXECUTE (automatic when threshold reached)                   │
-│     └─► PAUSE/UNPAUSE/DEWHITELIST: executes immediately         │
-│     └─► WHITELIST: needs veto approval first                    │
-│                                                                  │
-│  4. EXPIRED (if deadline passes without threshold)               │
+│                                                                 │
+│  3. CHECK EXECUTION on each vote or veto decision               │
+│     └─► The vote total must meet the current threshold          │
+│     └─► WHITELIST also checks the pool and any veto approval    │
+│                                                                 │
+│  4. EXPIRED (deadline passes before execution)                  │
 │     └─► Proposal becomes inactive                               │
-│                                                                  │
+│                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -157,19 +150,15 @@ Revenue can be in multiple tokens:
 
 ### Veto Holder Role
 
-A special address (the "veto holder") has additional powers:
-
-- Must approve WHITELIST proposals
-- Can transfer veto power to another address
-- Acts as a safety mechanism for reward distribution
+A nonzero veto holder must approve WHITELIST proposals. Transferring veto power invalidates existing approvals. Transfer to the zero address removes the approval requirement. The transfer itself does not check pending proposals. After a transfer to the zero address, only another vote triggers the check. A token holder who already voted can call `removeVote` and vote again by the deadline. After any other transfer, the new holder's approval can also trigger it.
 
 ### Veto Approval
 
-For whitelist actions, the veto holder must call:
+Choose one call for a pending WHITELIST proposal.
 
 ```solidity
 controller.setVetoHolderApproval(proposalIdx, true);  // Approve
-controller.setVetoHolderApproval(proposalIdx, false); // Reject
+controller.setVetoHolderApproval(proposalIdx, false); // Withdraw approval
 ```
 
 ### Transfer Veto Power
@@ -270,7 +259,7 @@ Track governance activity via events:
 | `WithdrawnVoteToken` | Tokens withdrawn |
 | `TokenClaimed` | Revenue claimed |
 | `VetoPowerTransfer` | Veto holder changed |
-| `VetoHolderApproval` | Veto approved/rejected |
+| `VetoHolderApproval` | WHITELIST approval given or withdrawn |
 
 ## Security Considerations
 

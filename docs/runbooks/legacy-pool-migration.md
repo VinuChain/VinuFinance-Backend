@@ -214,7 +214,7 @@ the repository scripts do not execute them.
    config, bytecode hash, total liquidity, LP shares, next loan index, every
    loan state, claims, reward state, controller balances/revenue, whitelist,
    pause state, and the RPC block hash. Store raw integers and token decimals.
-3. **Deploy the fixed generation on testnet.** Use the audited source and exact
+3. **Deploy the fixed generation on testnet.** Use the pinned source and exact
    constructor manifest. Verify bytecode, constructors, token decimals, pool
    registration, pause controls, reward coefficients, and the complete
    repay/default/claim/emergency paths. Rehearse LP exit and borrower repayment
@@ -228,8 +228,9 @@ the repository scripts do not execute them.
    withdrawals with user-authorized, bounded transactions. For the known
    `Panic(0x11)` claim, use a reviewed migration procedure or an explicit
    governance-approved recovery contract; never fabricate a successful claim.
-6. **Seed and verify the replacement pools.** Fund only after all constructor,
-   bytecode, whitelist, decimals, pause, balance, and ownership checks pass.
+6. **Seed and verify the replacement pools.** Fund only after an independent
+   audit of the pinned source, and after all constructor, bytecode, whitelist,
+   decimals, pause, balance, and ownership checks pass.
    Reconcile post-state against the pre-migration snapshot and require an
    independent reviewer to sign the diff.
 7. **Switch the frontend atomically.** Publish the new address/ABI registry and

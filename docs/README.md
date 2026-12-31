@@ -20,7 +20,7 @@ VinuFinance is a peer-to-pool lending protocol that allows:
 | -------------------- | ----------------------------------------------------------------------------------- |
 | **Zero Liquidation** | Borrowers are never liquidated - they can repay to reclaim collateral or forfeit it |
 | **Fixed Terms**      | All loans have predetermined duration and interest rates                            |
-| **Dynamic Interest** | Rates adjust automatically based on pool utilization                                |
+| **Dynamic Interest** | Rates depend on available liquidity above the minimum reserve                       |
 | **LP Rewards**       | Liquidity providers earn rewards in addition to interest                            |
 | **Governance**       | Token holders can vote on protocol decisions                                        |
 
@@ -81,6 +81,8 @@ These pages describe the contracts in this repository. The pools live on mainnet
 run an [older version](deployment/legacy-vinuchain.md). On those:
 
 * Pausing a pool stops only borrowing. Deposits and claim reinvestment still work.
+* Votes must exceed the threshold, rounded down. Exactly meeting it does not execute a proposal.
+* An approved `REPAY` delegate can send the collateral to itself.
 * A pool works without being whitelisted.
 * An emergency withdrawal approval stays active until the user removes it.
 * The vote token is WVC, not VINU, and the pools pay no LP rewards.

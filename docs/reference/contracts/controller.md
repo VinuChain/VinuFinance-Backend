@@ -85,7 +85,8 @@ pools can later be whitelisted.
 Direct `BasePool` deployments remain useful for isolated tests and for legacy
 read-only analysis, but cannot be newly whitelisted by this Controller.
 Deployment verification must confirm `basePoolCreationCodeHash` matches the
-audited release artifact's `BasePool` creation code.
+creation code of the `BasePool` artifact compiled from the release commit with
+the pinned compiler settings.
 
 ### Vote Token Management
 
@@ -193,7 +194,7 @@ Removes vote from a proposal.
 function setVetoHolderApproval(uint256 _proposalIdx, bool _approve) external
 ```
 
-Approves or rejects a whitelist proposal. **Only callable by veto holder.**
+Only the veto holder can give or withdraw approval for a WHITELIST proposal. Giving approval can execute the proposal in the same call if the pool is eligible and the vote threshold is met.
 
 ---
 
@@ -421,7 +422,7 @@ enum Action {
 | `TokenSnapshotPerformed` | Revenue snapshot taken |
 | `TokenClaimed` | Revenue claimed |
 | `VetoPowerTransfer` | Veto holder changed |
-| `VetoHolderApproval` | Whitelist proposal approved/rejected |
+| `VetoHolderApproval` | WHITELIST approval given or withdrawn |
 | `Reward` | LP reward distributed |
 
 ## Governance Thresholds
