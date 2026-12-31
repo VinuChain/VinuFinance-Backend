@@ -46,6 +46,9 @@ const MIN_LOAN = '200'
 const DECIMALS = 0
 const MIN_LIQUIDITY = 5000
 const MIN_LPING_PERIOD = 120
+// BasePool treats zero as an uninitialized reward timestamp.
+const POOL_START = 1
+const FIRST_UNLOCK = POOL_START + MIN_LPING_PERIOD
 
 const CREATOR_FEE = 8
 
@@ -58,13 +61,9 @@ const UNPAUSE_THRESHOLD = 3000 // 30%
 const WHITELIST_THRESHOLD = 8000 // 80%
 const DEWHITELIST_THRESHOLD = 7000 // 70%
 const CONTROLLER_LOCK_PERIOD = 10
-// Reward coefficient for the core suite. Defaults to '0' (the historical value
-// the inherited MYSO core suite was written against; see audit finding T1).
-// Tests expect a raw integer here. Override any deployment decimal from .env.
-// For example, set REWARD_COEFFICIENT=1000000000000000
-// (1e15). The suite's own equality assertions reference this same constant. Few of
-// the pools that use it request a reward even then: they get their first liquidity
-// at time 0, and BasePool counts no reward time from there (#47).
+// CI checks withdrawals and both claim modes at zero and 1e15 (audit T1).
+// Tests use a raw integer. Override any deployment decimal from .env with
+// REWARD_COEFFICIENT=0 or REWARD_COEFFICIENT=1000000000000000.
 const REWARD_COEFFICIENT = process.env.REWARD_COEFFICIENT ?? '0'
 
 const createPoolThroughController = async (overrides: {
@@ -207,10 +206,18 @@ const deployController = () => controllerContractBlueprint.deploy(
     deployer.address
 )
 
+const rewardFor = (liquiditySeconds: number) =>
+    BigNumber.from(REWARD_COEFFICIENT).mul(liquiditySeconds).div(MONE)
+
+// These single-LP cases start with a fully funded Controller and no prior rewards.
+const checkFirstReward = async (account: string, liquiditySeconds: number) => {
+    expect(await controllerContract.rewardBalance(account)).to.equal(rewardFor(liquiditySeconds))
+}
+
 const whitelistContract = async (withdrawVoteToken = false) => {
     if (await controllerContract.poolWhitelisted(contract.address)) return
     const [manager] = await newUsers([ [VOTE_TOKEN, 10000100] ])
-    await controllerContract.connect(manager).depositRewardSupply('10000000')
+    await controllerContract.connect(manager).depositRewardSupply(10_000_000)
 
     await controllerContract.connect(manager).depositVoteToken(String(100))
 
@@ -290,6 +297,7 @@ describe('test BasePool', function () {
         beforeEach(async function () {
             controllerContract = await deployController()
             contract = await createPoolThroughController()
+            await setTime(POOL_START)
         })
         describe('addLiquidity', function() {
             beforeEach(async function () {
@@ -312,7 +320,7 @@ describe('test BasePool', function () {
                 )
 
                 await checkQuery('getLpInfo', [alice.address],
-                    ['1', String(MIN_LPING_PERIOD), '0', [ '1001' ], []]
+                    ['1', String(FIRST_UNLOCK), '0', [ '1001' ], []]
                 )
 
                 await checkEvents(tx1, [
@@ -322,7 +330,7 @@ describe('test BasePool', function () {
                         newLpShares : newShares,
                         totalLiquidity : 5005,
                         totalLpShares : newShares,
-                        earliestRemove : 0 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK,
                         loanIdx : 1,
                         referralCode : 0
                     }
@@ -343,7 +351,7 @@ describe('test BasePool', function () {
                         newLpShares : firstShares,
                         totalLiquidity : 6000,
                         totalLpShares : firstShares,
-                        earliestRemove : 0 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK,
                         loanIdx : 1,
                         referralCode : 0
                     }
@@ -363,7 +371,7 @@ describe('test BasePool', function () {
                 )
 
                 await checkQuery('getLpInfo', [alice.address],
-                    ['1', String(MIN_LPING_PERIOD), '0', [ '1600' ], []]
+                    ['1', String(FIRST_UNLOCK), '0', [ '1600' ], []]
                 )
 
                 await checkEvents(tx2, [
@@ -373,7 +381,7 @@ describe('test BasePool', function () {
                         newLpShares : secondShares,
                         totalLiquidity : 8000,
                         totalLpShares : totalShares,
-                        earliestRemove : 0 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK,
                         loanIdx : 1,
                         referralCode : 0
                     }
@@ -403,7 +411,7 @@ describe('test BasePool', function () {
                         newLpShares : newShares,
                         totalLiquidity : 5004,
                         totalLpShares : newShares,
-                        earliestRemove : 0 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK,
                         loanIdx : 1,
                         referralCode : 0
                     }
@@ -434,7 +442,7 @@ describe('test BasePool', function () {
                         newLpShares : newShares,
                         totalLiquidity : 5005,
                         totalLpShares : newShares,
-                        earliestRemove : 0 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK,
                         loanIdx : 1,
                         referralCode : 0
                     }
@@ -500,7 +508,7 @@ describe('test BasePool', function () {
                 
                 const newShares = 1000 * 8000 / MIN_LIQUIDITY
 
-                await setTime(MIN_LPING_PERIOD + 1)
+                await setTime(FIRST_UNLOCK + 1)
 
                 const tx1 = await contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -519,6 +527,7 @@ describe('test BasePool', function () {
                     ]
                 )
 
+                await checkFirstReward(alice.address, 8_000 * 121)
                 await checkEvents(tx1, [
                     {
                         lp : alice.address,
@@ -544,7 +553,7 @@ describe('test BasePool', function () {
                     ]
                 )
 
-                await setTime(MIN_LPING_PERIOD + 1)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -579,7 +588,7 @@ describe('test BasePool', function () {
                     ]
                 )
 
-                await setTime(2 * (MIN_LPING_PERIOD + 1))
+                await setTime(POOL_START + 2 * (MIN_LPING_PERIOD + 1))
 
                 const tx1 = await contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -618,7 +627,7 @@ describe('test BasePool', function () {
                 
                 const newShares = 1000 * 20000 / MIN_LIQUIDITY; // Equal to 4000
 
-                await setTime(MIN_LPING_PERIOD + 1)
+                await setTime(FIRST_UNLOCK + 1)
 
                 const tx1 = await contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -659,7 +668,7 @@ describe('test BasePool', function () {
                 const bits = approvalBits(['removeLiquidity'])
                 await contract.connect(alice).setApprovals(bob.address, bits)
 
-                await setTime(MIN_LPING_PERIOD + 1)
+                await setTime(FIRST_UNLOCK + 1)
 
                 const tx1 = await contract.connect(bob).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -701,7 +710,7 @@ describe('test BasePool', function () {
                 const bits = approvalBits(['repay', 'addLiquidity', 'claim', 'forceRewardUpdate'])
                 await contract.connect(alice).setApprovals(bob.address, bits)
 
-                await setTime(MIN_LPING_PERIOD + 1)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await expect(contract.connect(bob).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -715,7 +724,7 @@ describe('test BasePool', function () {
                 
                 const newShares = 1000 * 8000 / MIN_LIQUIDITY
 
-                await setTime(MIN_LPING_PERIOD + 1)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await expect(contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -729,7 +738,7 @@ describe('test BasePool', function () {
                 
                 const newShares = 1000 * 8000 / MIN_LIQUIDITY
 
-                await setTime(MIN_LPING_PERIOD - 1)
+                await setTime(FIRST_UNLOCK - 1)
 
                 await expect(contract.connect(alice).removeLiquidity(
                         alice.address, // onBehalfOf
@@ -743,7 +752,7 @@ describe('test BasePool', function () {
                 await whitelistContract()
             })
 
-            it('borrows', async function () {
+            it('allows another account to borrow at the deposit timestamp', async function () {
                 const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[COLL_CCY_TOKEN, 8000]])
 
                 const liquidity = 8000
@@ -755,9 +764,6 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
-
                 const tx1 = await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
                         10000, // maxRepayLimit
@@ -779,7 +785,7 @@ describe('test BasePool', function () {
                     loanAmount,
                     repaymentAmount,
                     totalLpShares : shares,
-                    expiry : 1 + LOAN_TENOR,
+                    expiry : POOL_START + LOAN_TENOR,
                     referralCode : 0
                 }])
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(loanAmount))
@@ -797,8 +803,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 const tx1 = await contract.connect(alice).borrow(alice.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -814,7 +819,7 @@ describe('test BasePool', function () {
                     loanAmount,
                     repaymentAmount,
                     totalLpShares : shares,
-                    expiry : 1 + LOAN_TENOR,
+                    expiry : POOL_START + 1 + LOAN_TENOR,
                     referralCode : 0
                 }])
 
@@ -851,8 +856,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await expect(contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 429, // minLoanLimit
@@ -869,8 +873,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await expect(contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -883,7 +886,7 @@ describe('test BasePool', function () {
                 const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[COLL_CCY_TOKEN, 8000]])
 
                 const liquidity = 4999
-                await setTime(1)
+                await setTime(POOL_START + 1)
                 await expect(contract.connect(bob).borrow(bob.address, // onBehalfOf
                         '1', 1, // minLoanLimit
                         10000, // maxRepayLimit
@@ -913,8 +916,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await expect(contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 0, // minLoanLimit
@@ -923,15 +925,15 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )).to.be.revertedWith('Loan too small.')
             })
-            it('fails to add liquidity and borrow atomically', async function () {
-                const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[COLL_CCY_TOKEN, 8000]])
+            it('rejects a borrow from the same account at the deposit timestamp', async function () {
+                const [alice] = await newUsers([[LOAN_CCY_TOKEN, 8000], [COLL_CCY_TOKEN, 8000]])
 
                 const liquidity = 8000
                 const collateralPledge = 500
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
 
-                await expect(contract.connect(bob).borrow(bob.address, // onBehalfOf
+                await expect(contract.connect(alice).borrow(alice.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
                         10000, // maxRepayLimit
                         150, // deadline
@@ -950,12 +952,11 @@ describe('test BasePool', function () {
             const loanAmount = 428
             const repaymentAmount = 582
 
-            // Alice lends 8000 and Bob borrows against 500 collateral at time 1
+            // Alice lends 8000 and Bob borrows against 500 collateral one second later
             const openLoan = async (alice, bob) => {
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
 
-                // The contract doesn't allow atomic addLiquidity + borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         '500', 200, // minLoanLimit
@@ -980,8 +981,7 @@ describe('test BasePool', function () {
                 await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 const tx1 = await contract.connect(bob).repay(
                     1,
@@ -1011,8 +1011,7 @@ describe('test BasePool', function () {
                 await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(loanAmount))
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 const tx1 = await contract.connect(charlie).repay(
                     1,
@@ -1042,8 +1041,7 @@ describe('test BasePool', function () {
                 await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(loanAmount))
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await expect(
                     contract.connect(charlie).repay(
@@ -1062,7 +1060,7 @@ describe('test BasePool', function () {
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
                 
-                await setTime(LOAN_TENOR + 2)
+                await setTime(POOL_START + LOAN_TENOR + 2)
 
                 await expect(
                     contract.connect(bob).repay(
@@ -1079,8 +1077,7 @@ describe('test BasePool', function () {
                 await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await expect(
                     contract.connect(bob).repay(
@@ -1097,8 +1094,7 @@ describe('test BasePool', function () {
                 await openLoan(alice, bob)
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(10000 + loanAmount))
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -1154,12 +1150,11 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -1176,12 +1171,11 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -1196,7 +1190,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
@@ -1206,6 +1200,7 @@ describe('test BasePool', function () {
                         0, // Don't reinvest
                         150
                     )
+                await checkFirstReward(alice.address, liquidity * 2)
 
                 // The liquidity and shares don't change because the user didn't reinvest
                 await checkQuery('getPoolInfo', [],
@@ -1216,7 +1211,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD, 0, [shares], []
+                        2, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
@@ -1251,12 +1246,11 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -1273,12 +1267,11 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -1293,7 +1286,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
@@ -1303,6 +1296,7 @@ describe('test BasePool', function () {
                         1, // Reinvest
                         150
                     )
+                await checkFirstReward(alice.address, liquidity * 2)
 
                 // Reinvesting adds the repayment to the liquidity and mints new shares
                 await checkQuery('getPoolInfo', [],
@@ -1313,7 +1307,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, 2 + MIN_LPING_PERIOD, 0, [shares + shares2], []
+                        2, FIRST_UNLOCK + 2, 0, [shares + shares2], []
                     ]
                 )
 
@@ -1322,7 +1316,7 @@ describe('test BasePool', function () {
                         lp : alice.address,
                         repayments : repaymentAmount,
                         newLpShares : shares2,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 2
                     },
                     {
@@ -1365,12 +1359,11 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -1387,7 +1380,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
@@ -1406,12 +1399,11 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -1426,7 +1418,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
@@ -1443,7 +1435,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [shares], []
+                        1, FIRST_UNLOCK, 0, [shares], []
                     ]
                 )
 
@@ -1463,7 +1455,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        3, 2 + MIN_LPING_PERIOD, 0, [shares + shares2 + shares3], []
+                        3, FIRST_UNLOCK + 2, 0, [shares + shares2 + shares3], []
                     ]
                 )
 
@@ -1472,7 +1464,7 @@ describe('test BasePool', function () {
                         lp : alice.address,
                         repayments : repaymentAmount + repaymentAmount2,
                         newLpShares : shares2 + shares3,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 3
                     },
                     {
@@ -1516,17 +1508,16 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -1543,17 +1534,16 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(charlie).repay(
                     1,
@@ -1568,12 +1558,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -1593,12 +1583,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        2, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -1626,12 +1616,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        2, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        2, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        2, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -1678,17 +1668,16 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -1705,17 +1694,16 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(charlie).repay(
                     1,
@@ -1730,12 +1718,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -1754,12 +1742,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD + 2, 0, [sharesAlice + shares2Alice], []
+                        2, FIRST_UNLOCK + 2, 0, [sharesAlice + shares2Alice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -1768,7 +1756,7 @@ describe('test BasePool', function () {
                         lp : alice.address,
                         repayments : repaymentAlice,
                         newLpShares : shares2Alice,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 2
                     },
                     {
@@ -1795,12 +1783,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD + 2, 0, [sharesAlice + shares2Alice], []
+                        2, FIRST_UNLOCK + 2, 0, [sharesAlice + shares2Alice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        2, MIN_LPING_PERIOD + 2, 0, [sharesBob + shares2Bob], []
+                        2, FIRST_UNLOCK + 2, 0, [sharesBob + shares2Bob], []
                     ]
                 )
 
@@ -1809,7 +1797,7 @@ describe('test BasePool', function () {
                         lp : bob.address,
                         repayments : repaymentBob,
                         newLpShares : shares2Bob,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 2
                     },
                     {
@@ -1854,17 +1842,16 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -1881,17 +1868,16 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(charlie).repay(
                     1,
@@ -1906,12 +1892,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        1, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -1931,12 +1917,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        2, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
                 expect(await loanCcyTokenContract.balanceOf(alice.address)).to.be.deep.equal(String(repaymentAlice))
@@ -1956,12 +1942,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        2, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        2, MIN_LPING_PERIOD + 2, 0, [sharesBob + shares2Bob], []
+                        2, FIRST_UNLOCK + 2, 0, [sharesBob + shares2Bob], []
                     ]
                 )
                 expect(await loanCcyTokenContract.balanceOf(bob.address)).to.be.deep.equal(String(0))
@@ -1981,12 +1967,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, MIN_LPING_PERIOD + 2, 0, [sharesAlice + shares2Alice], []
+                        2, FIRST_UNLOCK + 2, 0, [sharesAlice + shares2Alice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        2, MIN_LPING_PERIOD + 2, 0, [sharesBob + shares2Bob], []
+                        2, FIRST_UNLOCK + 2, 0, [sharesBob + shares2Bob], []
                     ]
                 )
             })
@@ -2057,12 +2043,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [currentAliceShares], []
+                        1, FIRST_UNLOCK, 0, [currentAliceShares], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [currentBobShares], []
+                        1, FIRST_UNLOCK, 0, [currentBobShares], []
                     ]
                 )                
 
@@ -2084,14 +2070,14 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK, 0, [
                             currentAliceShares
                         ], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK, 0, [
                             currentBobShares
                         ], []
                     ]
@@ -2100,8 +2086,7 @@ describe('test BasePool', function () {
                 const sharesBeforeLoanAlice = currentAliceShares
                 const sharesBeforeLoanBob = currentBobShares
 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2121,14 +2106,14 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK, 0, [
                             currentAliceShares
                         ], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK, 0, [
                             currentBobShares
                         ], []
                     ]
@@ -2152,7 +2137,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, 1 + MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK + 1, 0, [
                             sharesBeforeLoanAlice,
                             currentAliceShares
                         ], [2]
@@ -2160,15 +2145,14 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, 1 + MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK + 1, 0, [
                             sharesBeforeLoanBob,
                             currentBobShares
                         ], [2]
                     ]
                 )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(charlie).repay(
                     1,
@@ -2183,7 +2167,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        1, 1 + MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK + 1, 0, [
                             sharesBeforeLoanAlice,
                             currentAliceShares
                         ], [2]
@@ -2191,7 +2175,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, 1 + MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK + 1, 0, [
                             sharesBeforeLoanBob,
                             currentBobShares
                         ], [2]
@@ -2219,7 +2203,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, 2 + MIN_LPING_PERIOD, 1, [
+                        2, FIRST_UNLOCK + 2, 1, [
                             sharesBeforeLoanAlice,
                             currentAliceShares
                         ], [2]
@@ -2227,7 +2211,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, 1 + MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK + 1, 0, [
                             sharesBeforeLoanBob,
                             currentBobShares
                         ], [2]
@@ -2239,7 +2223,7 @@ describe('test BasePool', function () {
                         lp : alice.address,
                         repayments : repaymentAlice,
                         newLpShares : currentAliceShares - sharesBeforeClaimingAlice,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 2
                     },
                     {
@@ -2268,7 +2252,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, 2 + MIN_LPING_PERIOD, 1, [
+                        2, FIRST_UNLOCK + 2, 1, [
                             sharesBeforeLoanAlice,
                             currentAliceShares
                         ], [2]
@@ -2276,7 +2260,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, 2 + MIN_LPING_PERIOD, 0, [
+                        1, FIRST_UNLOCK + 2, 0, [
                             sharesBeforeLoanBob,
                             currentBobShares
                         ], [2]
@@ -2302,7 +2286,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        2, 2 + MIN_LPING_PERIOD, 1, [
+                        2, FIRST_UNLOCK + 2, 1, [
                             sharesBeforeLoanAlice,
                             currentAliceShares
                         ], [2]
@@ -2310,7 +2294,7 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        2, 2 + MIN_LPING_PERIOD, 1, [
+                        2, FIRST_UNLOCK + 2, 1, [
                             sharesBeforeLoanBob,
                             currentBobShares
                         ], [2]
@@ -2322,7 +2306,7 @@ describe('test BasePool', function () {
                         lp : bob.address,
                         repayments : repaymentBob,
                         newLpShares : currentBobShares - sharesBeforeClaimingBob,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 2
                     },
                     {
@@ -2333,7 +2317,7 @@ describe('test BasePool', function () {
                     }
                 ])
 
-                await setTime(2 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 2)
 
                 // Alice's share of the pool sets how much she can withdraw
                 const sharePercentageAlice = currentAliceShares / currentTotalShares()
@@ -2384,8 +2368,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(bob).addLiquidity(bob.address, String(liquidityBob) ,150,0)
 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2401,8 +2384,7 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(charlie).repay(
                     1,
@@ -2438,12 +2420,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        3, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        3, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -2471,12 +2453,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        3, MIN_LPING_PERIOD, 0, [sharesAlice], []
+                        3, FIRST_UNLOCK, 0, [sharesAlice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        3, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        3, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
             })
@@ -2510,8 +2492,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(bob).addLiquidity(bob.address, String(liquidityBob) ,150,0)
 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2527,8 +2508,7 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(charlie).repay(
                     1,
@@ -2552,7 +2532,7 @@ describe('test BasePool', function () {
                         lp : alice.address,
                         repayments : repaymentAlice,
                         newLpShares : shares2Alice,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 3
                     },
                     {
@@ -2571,12 +2551,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        3, MIN_LPING_PERIOD + 2, 0, [sharesAlice + shares2Alice], []
+                        3, FIRST_UNLOCK + 2, 0, [sharesAlice + shares2Alice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        1, MIN_LPING_PERIOD, 0, [sharesBob], []
+                        1, FIRST_UNLOCK, 0, [sharesBob], []
                     ]
                 )
 
@@ -2592,7 +2572,7 @@ describe('test BasePool', function () {
                         lp : bob.address,
                         repayments : repaymentBob,
                         newLpShares : shares2Bob,
-                        earliestRemove : 2 + MIN_LPING_PERIOD,
+                        earliestRemove : FIRST_UNLOCK + 2,
                         loanIdx : 3
                     },
                     {
@@ -2611,12 +2591,12 @@ describe('test BasePool', function () {
                 )
                 await checkQuery('getLpInfo', [alice.address],
                     [
-                        3, MIN_LPING_PERIOD + 2, 0, [sharesAlice + shares2Alice], []
+                        3, FIRST_UNLOCK + 2, 0, [sharesAlice + shares2Alice], []
                     ]
                 )
                 await checkQuery('getLpInfo', [bob.address],
                     [
-                        3, MIN_LPING_PERIOD + 2, 0, [sharesBob + shares2Bob], []
+                        3, FIRST_UNLOCK + 2, 0, [sharesBob + shares2Bob], []
                     ]
                 )
             })
@@ -2632,8 +2612,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2643,7 +2622,7 @@ describe('test BasePool', function () {
                     )
 
                 // Cause the loan to expire
-                await setTime(LOAN_TENOR + 2)
+                await setTime(POOL_START + LOAN_TENOR + 2)
 
                 const tx1 = await contract.connect(alice).claim(
                         alice.address,
@@ -2681,8 +2660,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2691,8 +2669,7 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -2725,8 +2702,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2735,8 +2711,7 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -2759,8 +2734,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2769,8 +2743,7 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await expect(contract.connect(alice).claim(
                         alice.address,
@@ -2788,8 +2761,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2798,8 +2770,7 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -2822,8 +2793,7 @@ describe('test BasePool', function () {
 
                 await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
                 
-                // The contract doesn't allow atomic addLiquidity+borrow
-                await setTime(1)
+                await setTime(POOL_START + 1)
 
                 await contract.connect(bob).borrow(bob.address, // onBehalfOf
                         String(collateralPledge), 200, // minLoanLimit
@@ -2832,8 +2802,7 @@ describe('test BasePool', function () {
                         0 // referralCode
                     )
 
-                // The contract doesn't allow atomic borrow + repay
-                await setTime(2)
+                await setTime(POOL_START + 2)
 
                 await contract.connect(bob).repay(
                     1,
@@ -4701,7 +4670,6 @@ describe('test BasePool', function () {
             ]
             for (const [title, loanIdxs, reinvest, expectedLpInfo] of equivalentClaims) {
                 it(`checks that MultiClaim is equivalent to multiple claims (${title})`, async function () {
-                    await setTime(0, contract)
                     const multiclaimContract = await multiclaimContractBlueprint.deploy()
                     const [alice, bob] = await newUsers([ [LOAN_CCY_TOKEN, 8000] ], [[LOAN_CCY_TOKEN, 12000], [COLL_CCY_TOKEN, 8000]])
 
@@ -4735,12 +4703,11 @@ describe('test BasePool', function () {
                     )
                     await checkQuery('getLpInfo', [alice.address],
                         [
-                            1, MIN_LPING_PERIOD, 0, [shares], []
+                            1, FIRST_UNLOCK, 0, [shares], []
                         ]
                     )
                 
-                    // The contract doesn't allow atomic addLiquidity+borrow
-                    await setTime(1)
+                    await setTime(POOL_START + 1)
     
                     await contract.connect(bob).borrow(bob.address, // onBehalfOf
                             String(collateralPledge), 200, // minLoanLimit
@@ -4757,7 +4724,7 @@ describe('test BasePool', function () {
                     )
                     await checkQuery('getLpInfo', [alice.address],
                         [
-                            1, MIN_LPING_PERIOD, 0, [shares], []
+                            1, FIRST_UNLOCK, 0, [shares], []
                         ]
                     )
     
@@ -4776,12 +4743,11 @@ describe('test BasePool', function () {
                     )
                     await checkQuery('getLpInfo', [alice.address],
                         [
-                            1, MIN_LPING_PERIOD, 0, [shares], []
+                            1, FIRST_UNLOCK, 0, [shares], []
                         ]
                     )
     
-                    // The contract doesn't allow atomic borrow + repay
-                    await setTime(2)
+                    await setTime(POOL_START + 2)
     
                     await contract.connect(bob).repay(
                         1,
@@ -4796,7 +4762,7 @@ describe('test BasePool', function () {
                     )
                     await checkQuery('getLpInfo', [alice.address],
                         [
-                            1, MIN_LPING_PERIOD, 0, [shares], []
+                            1, FIRST_UNLOCK, 0, [shares], []
                         ]
                     )
     
@@ -4813,7 +4779,7 @@ describe('test BasePool', function () {
                     )
                     await checkQuery('getLpInfo', [alice.address],
                         [
-                            1, MIN_LPING_PERIOD, 0, [shares], []
+                            1, FIRST_UNLOCK, 0, [shares], []
                         ]
                     )
     
@@ -4833,7 +4799,7 @@ describe('test BasePool', function () {
                     )
                     await checkQuery('getLpInfo', [alice.address],
                         [
-                            3, 2 + MIN_LPING_PERIOD, ...expectedLpInfo(shares + shares2 + shares3, shares)
+                            3, FIRST_UNLOCK + 2, ...expectedLpInfo(shares + shares2 + shares3, shares)
                         ]
                     )
                     expect(await loanCcyTokenContract.balanceOf(alice.address)).to.be.deep.equal(String(8000 - liquidity))
@@ -4841,7 +4807,6 @@ describe('test BasePool', function () {
             }
 
             it('transfers non-reinvested claims with exact token deltas', async function () {
-                await setTime(0, contract)
                 const multiclaimContract = await multiclaimContractBlueprint.deploy()
                 const [alice, bob] = await newUsers(
                     [[LOAN_CCY_TOKEN, 8000]],
@@ -4854,7 +4819,7 @@ describe('test BasePool', function () {
                 )
                 await contract.connect(alice).addLiquidity(alice.address, 8000, 150, 0)
 
-                await setTime(1, contract)
+                await setTime(POOL_START + 1)
                 await contract.connect(bob).borrow(
                     bob.address,
                     500,
@@ -4864,7 +4829,7 @@ describe('test BasePool', function () {
                     0,
                 )
 
-                await setTime(2, contract)
+                await setTime(POOL_START + 2)
                 await contract.connect(bob).repay(1, bob.address)
 
                 const before = await loanCcyTokenContract.balanceOf(alice.address)
@@ -4924,7 +4889,7 @@ describe('test BasePool', function () {
                 await contract.connect(alice).setApprovals(emergencyWithdrawalContract.address, bits)
                 await emergencyWithdrawalContract.connect(alice).approve(contract.address, bob.address)
 
-                await setTime(1 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await emergencyWithdrawalContract.connect(bob).collectEmergency(
                     contract.address,
@@ -4948,7 +4913,7 @@ describe('test BasePool', function () {
                 await contract.connect(alice).setApprovals(emergencyWithdrawalContract.address, bits)
                 await emergencyWithdrawalContract.connect(alice).approve(contract.address, bob.address)
 
-                await setTime(1 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await contract.connect(alice).removeLiquidity(alice.address, shares / 2)
                 await checkQuery('balanceOf', [alice.address], [String(100000 - 80000 + ((80000 - MIN_LIQUIDITY) / 2))], loanCcyTokenContract)
@@ -4971,7 +4936,7 @@ describe('test BasePool', function () {
                 // Alice does not approve the EmergencyWithdrawal contract on the pool
                 await emergencyWithdrawalContract.connect(alice).approve(contract.address, bob.address)
 
-                await setTime(1 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await expect(
                     emergencyWithdrawalContract.connect(bob).collectEmergency(
@@ -4993,7 +4958,7 @@ describe('test BasePool', function () {
                 await contract.connect(alice).setApprovals(emergencyWithdrawalContract.address, bits)
                 // Alice does not approve Bob as an escrow
 
-                await setTime(1 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await expect(
                     emergencyWithdrawalContract.connect(bob).collectEmergency(
@@ -5013,7 +4978,7 @@ describe('test BasePool', function () {
                 await contract.connect(alice).setApprovals(emergencyWithdrawalContract.address, bits)
                 await emergencyWithdrawalContract.connect(alice).approve(contract.address, bob.address)
 
-                await setTime(1 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await expect(
                     emergencyWithdrawalContract.connect(bob).collectEmergency(
@@ -5036,7 +5001,7 @@ describe('test BasePool', function () {
                 // Using collCcyTokenContract as a non-pool
                 await emergencyWithdrawalContract.connect(alice).approve(collCcyTokenContract.address, bob.address)
 
-                await setTime(1 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await expect(
                     emergencyWithdrawalContract.connect(bob).collectEmergency(
@@ -5060,7 +5025,7 @@ describe('test BasePool', function () {
                 await contract.connect(alice).setApprovals(emergencyWithdrawalContract.address, bits)
                 await emergencyWithdrawalContract.connect(alice).approve(contract.address, bob.address)
 
-                await setTime(1 + MIN_LPING_PERIOD)
+                await setTime(FIRST_UNLOCK + 1)
 
                 await contract.connect(alice).removeLiquidity(alice.address, shares)
 
@@ -5219,7 +5184,7 @@ describe('test BasePool', function () {
 
             await whitelistContract(true)
 
-            await setTime(0)
+            await setTime(POOL_START)
             await setTime(0, controllerContract)
 
             const [alice, bob, voter] = await newUsers(
@@ -5233,8 +5198,7 @@ describe('test BasePool', function () {
 
             await contract.connect(alice).addLiquidity(alice.address, String(liquidity) ,150,0)
             
-            // The contract doesn't allow atomic addLiquidity + borrow
-            await setTime(1)
+            await setTime(POOL_START + 1)
             await setTime(1, controllerContract)
 
             await contract.connect(bob).borrow(bob.address, // onBehalfOf
@@ -5279,7 +5243,7 @@ describe('test BasePool', function () {
                 REWARD_COEFFICIENT
             )
 
-            await setTime(0)
+            await setTime(POOL_START)
 
             // Do a classic addLiquidity + borrow + repay + claim
 
@@ -5302,12 +5266,11 @@ describe('test BasePool', function () {
             )
             await checkQuery('getLpInfo', [alice.address],
                 [
-                    1, MIN_LPING_PERIOD, 0, [shares], []
+                    1, FIRST_UNLOCK, 0, [shares], []
                 ]
             )
             
-            // The contract doesn't allow atomic addLiquidity+borrow
-            await setTime(1)
+            await setTime(POOL_START + 1)
 
             await contract.connect(bob).borrow(bob.address, // onBehalfOf
                     String(collateralPledge), 200, // minLoanLimit
@@ -5324,12 +5287,11 @@ describe('test BasePool', function () {
             )
             await checkQuery('getLpInfo', [alice.address],
                 [
-                    1, MIN_LPING_PERIOD, 0, [shares], []
+                    1, FIRST_UNLOCK, 0, [shares], []
                 ]
             )
 
-            // The contract doesn't allow atomic borrow + repay
-            await setTime(2)
+            await setTime(POOL_START + 2)
 
             await contract.connect(bob).repay(
                 1,
@@ -5344,7 +5306,7 @@ describe('test BasePool', function () {
             )
             await checkQuery('getLpInfo', [alice.address],
                 [
-                    1, MIN_LPING_PERIOD, 0, [shares], []
+                    1, FIRST_UNLOCK, 0, [shares], []
                 ]
             )
 
@@ -5364,16 +5326,18 @@ describe('test BasePool', function () {
             )
             await checkQuery('getLpInfo', [alice.address],
                 [
-                    2, MIN_LPING_PERIOD, 0, [shares], []
+                    2, FIRST_UNLOCK, 0, [shares], []
                 ]
             )
 
-            await checkEvents(tx1, [{
-                lp : alice.address,
-                loanIdxs : [1],
-                repayments : repaymentAmount,
-                collateral : 0
-            }])
+            const debt = rewardFor(liquidity * 2)
+            expect(await contract.pendingRewardDebt(alice.address)).to.equal(debt)
+            const events = []
+            if (!debt.isZero()) {
+                events.push({ account: alice.address, requested: debt, credited: 0, pendingDebt: debt })
+            }
+            events.push({ lp: alice.address, loanIdxs: [1], repayments: repaymentAmount, collateral: 0 })
+            await checkEvents(tx1, events)
             expect(await loanCcyTokenContract.balanceOf(alice.address)).to.be.deep.equal(String(8000 - liquidity + repaymentAmount))
         })
 
@@ -5433,9 +5397,9 @@ describe('test BasePool', function () {
             await loanCcyTokenContract.connect(alice).approve(fakePool.address, 8000)
             await collCcyTokenContract.connect(bob).approve(fakePool.address, 500)
 
-            await setTime(0, fakePool)
+            await setTime(POOL_START, fakePool)
             await fakePool.connect(alice).addLiquidity(alice.address, 8000, 150, 0)
-            await setTime(1, fakePool)
+            await setTime(POOL_START + 1, fakePool)
             await fakePool.connect(bob).borrow(bob.address, 500, 200, 10000, 150, 0)
 
             const pending = await fakePool.pendingRevenue(COLL_CCY_TOKEN)
@@ -5768,7 +5732,6 @@ describe('test BasePool', function () {
             await checkQuery('rewardBalance', [alice.address], [0], controllerContract)
             await checkQuery('rewardBalance', [bob.address], [0], controllerContract)
 
-            // The contract doesn't allow atomic addLiquidity+borrow
             await setTime(loanTime)
 
             await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
@@ -5877,7 +5840,6 @@ describe('test BasePool', function () {
             await checkQuery('rewardBalance', [alice.address], [0], controllerContract)
             await checkQuery('rewardBalance', [bob.address], [0], controllerContract)
 
-            // The contract doesn't allow atomic addLiquidity+borrow
             await setTime(loanTime)
 
             await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
