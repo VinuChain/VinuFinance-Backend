@@ -46,7 +46,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     // Loan token
     IERC20 loanCcyToken;
 
-    // The first deposit mints 1000 shares per minLiquidity. Later deposits mint pro rata.
+    // When no shares exist, a deposit mints 1000 shares per minLiquidity. Otherwise it mints pro rata.
     uint128 totalLpShares;
 
     // Loan duration, in seconds
@@ -902,7 +902,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Pays the caller the collateral and any repayments that are not reinvested.
+     * @notice Reinvests eligible repayments for the LP and pays the caller the collateral and any other repayments.
      * @param _onBehalfOf LP credited with any new shares
      * @param _repayments Total loan token repayments for this claim
      * @param _collateral Collateral due for this claim

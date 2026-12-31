@@ -156,7 +156,7 @@ interface IController is IERC165 {
 
     /**
      * @notice Retries a previously requested reward amount for an account.
-     * @dev The pool may call this only for its own pending reward debt.
+     * @dev Only a whitelisted pool can call this. BasePool limits the request to its pending debt.
      */
     function requestTokenDistributionExact(address _account, uint256 _amount) external returns (uint256 amount);
 }
