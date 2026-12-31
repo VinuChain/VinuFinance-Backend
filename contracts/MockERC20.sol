@@ -10,28 +10,25 @@ interface IRevenueReentryController {
     function forceTokenSnapshotCheck(IERC20 _token) external;
 }
 
-contract MockERC20 is ERC20 {
-    constructor() ERC20("MockERC20", "MERC") {
-    }
-
+abstract contract MintableMockERC20 is ERC20 {
     function mint(uint256 amount) external {
         _mint(msg.sender, amount);
     }
 }
 
-contract MockZeroDecimalERC20 is ERC20 {
+contract MockERC20 is MintableMockERC20 {
+    constructor() ERC20("MockERC20", "MERC") {}
+}
+
+contract MockZeroDecimalERC20 is MintableMockERC20 {
     constructor() ERC20("MockZeroDecimalERC20", "M0ERC") {}
 
     function decimals() public pure override returns (uint8) {
         return 0;
     }
-
-    function mint(uint256 amount) external {
-        _mint(msg.sender, amount);
-    }
 }
 
-contract MockDecimalsERC20 is ERC20 {
+contract MockDecimalsERC20 is MintableMockERC20 {
     uint8 private immutable tokenDecimals;
 
     constructor(uint8 decimals_) ERC20("MockDecimalsERC20", "MDEC") {
@@ -41,22 +38,13 @@ contract MockDecimalsERC20 is ERC20 {
     function decimals() public view override returns (uint8) {
         return tokenDecimals;
     }
-
-    function mint(uint256 amount) external {
-        _mint(msg.sender, amount);
-    }
 }
 
-contract FeeOnTransferMockERC20 is ERC20 {
+contract FeeOnTransferMockERC20 is MintableMockERC20 {
     uint256 public constant FEE_BPS = 1000;
     uint256 public constant BPS_BASE = 10000;
 
-    constructor() ERC20("FeeOnTransferMockERC20", "FMERC") {
-    }
-
-    function mint(uint256 amount) external {
-        _mint(msg.sender, amount);
-    }
+    constructor() ERC20("FeeOnTransferMockERC20", "FMERC") {}
 
     function _transfer(address from, address to, uint256 amount) internal override {
         uint256 fee = amount * FEE_BPS / BPS_BASE;
@@ -67,19 +55,14 @@ contract FeeOnTransferMockERC20 is ERC20 {
     }
 }
 
-contract ReentrantRevenueMockERC20 is ERC20 {
+contract ReentrantRevenueMockERC20 is MintableMockERC20 {
     IRevenueReentryController public controller;
     uint256 public reentrantAmount;
     bool public reenter;
     bool public forceSnapshot;
     bool private entered;
 
-    constructor() ERC20("ReentrantRevenueMockERC20", "RMERC") {
-    }
-
-    function mint(uint256 amount) external {
-        _mint(msg.sender, amount);
-    }
+    constructor() ERC20("ReentrantRevenueMockERC20", "RMERC") {}
 
     function fundReentrantBalance(uint256 amount) external {
         _mint(address(this), amount);

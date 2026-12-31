@@ -5239,7 +5239,7 @@ describe('test BasePool', function () {
                 MIN_LOAN,
                 '0',
                 MIN_LIQUIDITY,
-                mockFakeControllerContract.address, // This contract will revert on all actual calls
+                mockFakeControllerContract.address,
                 REWARD_COEFFICIENT
             )
 
