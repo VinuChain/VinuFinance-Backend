@@ -133,7 +133,7 @@ Any ERC20 token can be used for loan currency or collateral. However, tokens sho
 
 ### Is there a frontend?
 
-Check the official VinuFinance website for the current UI. You can also interact directly with contracts.
+VinuFinance is moving to [VinuSwap lending](https://vinuswap.org/lend). Existing loans and deposits stay in their current pool contracts. Loan expiry dates do not change. You can also interact directly with the contracts.
 
 ## Troubleshooting
 
@@ -176,19 +176,19 @@ See [Claiming: Troubleshooting](../guides/claiming.md#troubleshooting) for what 
 
 ## Getting Help
 
-### Where can I get support?
+### Where can I follow VinuFinance?
 
-- **Discord**: Join the VinuFinance community
-- **Twitter**: @VinuFinance
-- **GitHub**: Report issues on the repository
+The project's account on X is @VinuFinance.
 
 ### How do I report a bug?
 
-For security vulnerabilities, email security@vinufinance.io. For other bugs, open an issue on GitHub.
+For security concerns, follow the [private reporting guidance](security.md#reporting-security-concerns).
+For other bugs, open a [GitHub issue](https://github.com/VinuChain/VinuFinance-Backend/issues).
 
 ### Where can I see pool statistics?
 
-Check the frontend dashboard or query contracts directly:
+Query the pool contract directly.
+
 - `getPoolInfo()` - Pool parameters and totals
 - `getRateParams()` - Interest rate settings
 - `getLpInfo(address)` - Individual LP position
