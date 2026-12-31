@@ -85,7 +85,8 @@ pools can later be whitelisted.
 Direct `BasePool` deployments remain useful for isolated tests and for legacy
 read-only analysis, but cannot be newly whitelisted by this Controller.
 Deployment verification must confirm `basePoolCreationCodeHash` matches the
-pinned release artifact's `BasePool` creation code.
+creation code of the `BasePool` artifact compiled from the release commit with
+the pinned compiler settings.
 
 ### Vote Token Management
 

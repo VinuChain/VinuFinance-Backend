@@ -20,7 +20,7 @@ VinuFinance is a decentralized lending protocol on VinuChain that offers **Zero 
 
 ### Is VinuFinance audited?
 
-The checks listed under [Audit Status](security.md#audit-status) do not establish an independent audit.
+This repository does not include an independent audit report. The checks listed under [Audit Status](security.md#audit-status) are not a substitute for one.
 
 ### What blockchain is VinuFinance on?
 
@@ -95,7 +95,7 @@ Call the `claim` function with the loan indices you want to claim from. See [Cla
 
 ### Should I reinvest my claims?
 
-Set `_isReinvested` to `true` to add eligible repayments to your LP position. This requires an unpaused, whitelisted pool, permission to add liquidity and a valid deadline. If a repayment is too small to mint a share, the caller receives it instead and the withdrawal timer stays unchanged.
+Set `_isReinvested` to `true` to add eligible repayments to your LP position. This requires an unpaused, whitelisted pool, permission to add liquidity and a valid deadline. If the pool cannot add a repayment, for example because it is below `minLiquidity / 1000`, the caller receives it instead and the withdrawal timer stays unchanged.
 
 ## For Governance Participants
 
@@ -116,7 +116,7 @@ Deposit governance tokens and claim your share of accumulated fees via `claimTok
 
 ### What is the veto holder?
 
-When `vetoHolder` is nonzero, a WHITELIST proposal also needs that holder’s approval. [Transferring veto power](../guides/governance.md#transfer-veto-power) invalidates prior approvals.
+When `vetoHolder` is nonzero, a WHITELIST proposal also needs that holder's approval. [Transferring veto power](../guides/governance.md#transfer-veto-power) invalidates prior approvals.
 
 ## Technical
 

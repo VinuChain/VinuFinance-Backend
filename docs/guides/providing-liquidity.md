@@ -92,7 +92,7 @@ After depositing, your position is tracked via LP shares:
 
 ## Minimum Locking Period
 
-A deposit or claim reinvestment that mints shares resets `earliestRemove` for the entire position. You can remove shares starting **120 seconds** after that block’s timestamp, provided the payout above `minLiquidity` is positive.
+A deposit or claim reinvestment that mints shares resets `earliestRemove` for the entire position. You can remove shares starting **120 seconds** after that block's timestamp, provided the payout above `minLiquidity` is positive.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐

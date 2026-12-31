@@ -203,7 +203,7 @@ Repays a loan to reclaim collateral.
 - Already repaid
 - Repayment has the same timestamp as borrowing
 - Sender not approved
-- An approved delegate names a collateral recipient other than the borrower
+- An approved delegate names a collateral recipient other than the borrower. The [live pools](../../README.md#current-source-and-live-pools) let a delegate name itself.
 
 ---
 

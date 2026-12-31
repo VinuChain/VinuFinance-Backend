@@ -179,7 +179,7 @@ Once the expiry timestamp has passed, you keep the borrowed tokens and LPs can c
 
 ## Delegated Repayment
 
-An approved delegate can repay from their own balance. They must name the borrower as the collateral recipient.
+An approved delegate can repay from their own balance. They must name the borrower as the collateral recipient. On the [live pools](../README.md#current-source-and-live-pools), a delegate can send the collateral to itself instead, so approve only an address you trust with it.
 
 ```solidity
 // Approve another address to repay for you

@@ -1,6 +1,6 @@
 # Security
 
-This page covers the current source. The [legacy pools](../deployment/legacy-vinuchain.md) run older contracts.
+This page covers the current source. The live pools run older contracts, which [behave differently](../README.md#current-source-and-live-pools).
 
 ## Contract Security
 
@@ -15,7 +15,7 @@ This page covers the current source. The [legacy pools](../deployment/legacy-vin
 
 #### Safety Mechanisms
 
-- **Withdrawals.** Adding liquidity or minting shares through reinvestment sets `earliestRemove` for the whole LP position to 120 seconds after that block’s timestamp.
+- **Withdrawals.** Adding liquidity or minting shares through reinvestment sets `earliestRemove` for the whole LP position to 120 seconds after that block's timestamp.
 - **Repayment.** The minimum loan tenor is 86,400 seconds. Full repayment is possible after the borrowing timestamp through the expiry timestamp, inclusive.
 - **Borrow limits.** The pool rejects a loan below `_minLoanLimit` or a repayment amount above `_maxRepayLimit`.
 - **Deadlines.** Deposits, borrowing and claim reinvestment revert if the block timestamp exceeds `_deadline`.
@@ -122,6 +122,8 @@ The pool uses a fixed `maxLoanPerColl` parameter. It does not track changes in t
 Create a PAUSE proposal targeting the pool. With vote tokens deposited, the Controller executes it when the total at a vote reaches at least `voteTokenTotalSupply × pauseThreshold / 10,000`, rounded up. Votes count through the proposal deadline. See [Governance](../guides/governance.md#execution).
 
 A paused pool blocks new loans, deposits and claim reinvestment. Borrowers can still repay on time. LPs can remove eligible liquidity and claim without reinvesting.
+
+On the live pools, a pause stops only borrowing, and votes must exceed the threshold.
 
 ### Emergency Withdrawal
 

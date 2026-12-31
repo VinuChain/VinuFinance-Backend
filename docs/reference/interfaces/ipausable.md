@@ -50,7 +50,7 @@ shares; it calls `removeLiquidity`, which is not pause-gated.
 
 ```
 ┌────────────────────────────────────────────────────────────────┐
-│                    Pause Flow                                   │
+│                    Pause Flow                                  │
 ├────────────────────────────────────────────────────────────────┤
 │                                                                │
 │  1. User creates PAUSE proposal                                │
@@ -59,12 +59,12 @@ shares; it calls `removeLiquidity`, which is not pause-gated.
 │  2. Token holders vote                                         │
 │     controller.vote(proposalIdx)                               │
 │                                                                │
-│  3. If threshold reached, proposal executes                    │
-│     proposals[idx].target.pause() ──► pool._pause()           │
+│  3. A vote that meets the threshold executes it                │
+│     proposals[idx].target.pause() ──► pool._pause()            │
 │                                                                │
 │  4. Pool is now paused                                         │
-│     addLiquidity(), borrow(), and reinvested claims revert       │
-│     with "Pausable: paused"                                     │
+│     addLiquidity(), borrow(), and reinvested claims revert     │
+│     with "Pausable: paused"                                    │
 │                                                                │
 └────────────────────────────────────────────────────────────────┘
 ```

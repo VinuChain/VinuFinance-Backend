@@ -77,6 +77,8 @@ These pages describe the contracts in this repository. The pools live on mainnet
 run an [older version](deployment/legacy-vinuchain.md). On those:
 
 * Pausing a pool stops only borrowing. Deposits and claim reinvestment still work.
+* Votes must exceed the threshold, rounded down. Exactly meeting it does not execute a proposal.
+* An approved `REPAY` delegate can send the collateral to itself.
 * A pool works without being whitelisted.
 * An emergency withdrawal approval stays active until the user removes it.
 * The vote token is WVC, not VINU, and the pools pay no LP rewards.

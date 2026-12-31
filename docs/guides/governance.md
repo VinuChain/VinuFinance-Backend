@@ -150,7 +150,7 @@ Revenue can be in multiple tokens:
 
 ### Veto Holder Role
 
-A nonzero veto holder must approve WHITELIST proposals. Transferring veto power invalidates existing approvals. Transfer to the zero address removes the approval requirement. The transfer itself does not check pending proposals. Another vote must trigger the check.
+A nonzero veto holder must approve WHITELIST proposals. Transferring veto power invalidates existing approvals. Transfer to the zero address removes the approval requirement. The transfer itself does not check pending proposals. After a transfer to the zero address, only another vote triggers the check. A holder who already voted can call `removeVote` and vote again before the deadline. After any other transfer, the new holder's approval can also trigger it.
 
 ### Veto Approval
 

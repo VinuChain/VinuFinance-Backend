@@ -169,7 +169,7 @@ The number of votes a user can cast, equal to their staked vote token balance.
 ## W
 
 ### Whitelist
-A pool must be whitelisted by the Controller to accept deposits, lend, reinvest claims and distribute LP rewards. This takes a governance vote and, if a veto holder is set, that holder’s approval.
+A pool must be whitelisted by the Controller to accept deposits, lend, reinvest claims and distribute LP rewards. This takes a governance vote and, if a veto holder is set, that holder's approval.
 
 ### WVC
 Wrapped VinuChain - The wrapped version of VinuChain's native token (VC).

@@ -95,7 +95,8 @@ console.log("Controller deployed to:", controller.address);
 
 1. Verify contract on block explorer
 2. Confirm `basePoolCreationCodeHash` equals
-   `keccak256(type(BasePool).creationCode)` from the pinned release artifact
+   `keccak256(type(BasePool).creationCode)` from the `BasePool` artifact compiled
+   from the release commit with the pinned compiler settings
    (the equivalent Hardhat value is `ethers.utils.keccak256(BasePool.bytecode)`)
 3. Transfer veto holder to multisig (if not already)
 4. Test deposit/withdraw vote tokens

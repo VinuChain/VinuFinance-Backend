@@ -134,7 +134,7 @@ EmergencyWithdrawal
     │     WHITELIST: poolWhitelisted[pool] = true                             │
     │     DEWHITELIST: poolWhitelisted[pool] = false                          │
     │                                                                         │
-    │  WHITELIST checks the pool and requires any nonzero holder to approve.  │
+    │  WHITELIST checks the pool and, if a veto holder is set, its approval.  │
     │                                                                         │
     └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -172,7 +172,7 @@ EmergencyWithdrawal
 
 | Variable | Type | Description |
 |----------|------|-------------|
-| `totalLiquidity` | `uint256` | Total available liquidity |
+| `totalLiquidity` | `uint256` | Total pool liquidity, including the `minLiquidity` reserve |
 | `totalLpShares` | `uint128` | Total LP shares outstanding |
 | `loanIdx` | `uint256` | Current loan index counter |
 | `addrToLpInfo` | `mapping` | LP information per address |

@@ -121,7 +121,8 @@ npx hardhat verify --network vinuchain \
 
 The Controller derives `basePoolCreationCodeHash` internally as
 `keccak256(type(BasePool).creationCode)`. Confirm the deployed value matches
-the pinned release artifact (the equivalent Hardhat value is
+the `BasePool` artifact compiled from the release commit with the pinned
+compiler settings (the equivalent Hardhat value is
 `ethers.utils.keccak256(BasePool.bytecode)`).
 
 **2. BasePool Verification**

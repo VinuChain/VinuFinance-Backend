@@ -228,8 +228,9 @@ the repository scripts do not execute them.
    withdrawals with user-authorized, bounded transactions. For the known
    `Panic(0x11)` claim, use a reviewed migration procedure or an explicit
    governance-approved recovery contract; never fabricate a successful claim.
-6. **Seed and verify the replacement pools.** Fund only after all constructor,
-   bytecode, whitelist, decimals, pause, balance, and ownership checks pass.
+6. **Seed and verify the replacement pools.** Fund only after an independent
+   audit of the pinned source, and after all constructor, bytecode, whitelist,
+   decimals, pause, balance, and ownership checks pass.
    Reconcile post-state against the pre-migration snapshot and require an
    independent reviewer to sign the diff.
 7. **Switch the frontend atomically.** Publish the new address/ABI registry and
