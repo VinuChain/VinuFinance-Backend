@@ -19,7 +19,7 @@ interface IControllerWhitelist {
 contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     using SafeERC20 for IERC20;
 
-    // Minimum period between adding liqudity and removing it, in seconds
+    // Minimum period between adding liquidity and removing it, in seconds
     uint256 constant MIN_LPING_PERIOD = 120;
 
     // Minimum loan tenor, in seconds
@@ -46,7 +46,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     // Loan token
     IERC20 loanCcyToken;
 
-    // Total LP shares. Denominated and discretized in 1/1000th of minLiquidity
+    // The first deposit mints 1000 shares per minLiquidity. Later deposits mint pro rata.
     uint128 totalLpShares;
 
     // Loan duration, in seconds
@@ -123,7 +123,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
      * @param _loanTenor Duration of a loan, in seconds
      * @param _maxLoanPerColl Maximum loan per unit of collateral, denominated in loanCcy decimals
      * @param _rs [r1, r2] Interest rate parameters, denominated in BASE and w.r.t. tenor (i.e., not annualized)
-     * @param _liquidityBnds Lower and upper liquidity bounds in loan token units
+     * @param _liquidityBnds Lower and upper liquidity bounds, denominated in loanCcy decimals
      * @param _minLoan Minimum loan, denominated in loanCcy decimals
      * @param _creatorFee Protocol revenue fee, denominated in BASE
      * @param _minLiquidity Minimum liquidity, denominated in loanCcy decimals
@@ -1324,7 +1324,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     /**
      * @notice Helper function to send the reward to the pool controller
      *
-     * @param _account Acount for which the reward is being sent
+     * @param _account Account for which the reward is being sent
      * @param _liquidity Liquidity of the account
      * @param _timeSinceLastReward Time since the last reward was sent
      */
