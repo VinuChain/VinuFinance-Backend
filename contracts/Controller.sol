@@ -318,14 +318,13 @@ contract Controller is IController, ReentrancyGuard {
     }
 
     /**
-     * @notice Checks if it is possible to execute a proposal (and, if so,
-       executes it)
+     * @notice Executes the proposal once its voting and veto requirements are met.
      *
      * @param _proposalIdx Index of the proposal
      */
     function _checkVote(uint256 _proposalIdx) internal {
         if (voteTokenTotalSupply == 0) {
-            // Avoids division-by-zero errors
+            // With no voting supply the approval threshold would be zero.
             return;
         }
 
@@ -366,7 +365,6 @@ contract Controller is IController, ReentrancyGuard {
                 _validateWhitelistTarget(proposals[_proposalIdx].target);
             }
 
-            // Proposal passed
             proposals[_proposalIdx].executed = true;
 
             if (proposals[_proposalIdx].action == Action.PAUSE) {
@@ -479,7 +477,6 @@ contract Controller is IController, ReentrancyGuard {
                 return;
             }
 
-            // Take snapshot
             tokenSnapshots[_token][newSnapshotIdx].voteTokenTotalSupply = voteTokenTotalSupply;
             tokenSnapshots[_token][newSnapshotIdx].timestamp = block.timestamp;
             tokenSnapshots[_token][newSnapshotIdx].subTimestamp = subTimestampCounter[block.timestamp];
@@ -635,8 +632,6 @@ contract Controller is IController, ReentrancyGuard {
             (_accountSnapshotIdx == numAccountSnapshots[msg.sender] - 1 || nextComplexTimestamp > tokenSnapshotComplexTimestamp)
         , "Incorrect account snapshot idx.");
 
-        // Valid, claim the tokens
-
         require(tokenSnapshots[_token][_tokenSnapshotIdx].voteTokenTotalSupply > 0, "No vote tokens during snapshot.");
 
         TokenSnapshot storage tokenSnapshot = tokenSnapshots[_token][_tokenSnapshotIdx];
@@ -716,9 +711,6 @@ contract Controller is IController, ReentrancyGuard {
         nonReentrant
         returns (uint256 amount)
     {
-        // This flag allows simulating a function call failure in the contract due to out-of-quota
-        // TMP-MAYBE-DISABLE
-        
         require(poolWhitelisted[msg.sender], "Pool is not whitelisted.");
 
         amount = Math.mulDiv(
@@ -755,9 +747,6 @@ contract Controller is IController, ReentrancyGuard {
         rewardBalance[_account] += amount;
         emit Reward(_account, 0, 0, 0, amount);
     }
-
-    // This flag adds methods to enable/disable function call failure due to out-of-quota
-    // TMP-MAYBE-DISABLE-METHODS
 
     /**
      * @notice Collects the reward
@@ -813,8 +802,8 @@ contract Controller is IController, ReentrancyGuard {
      * 
      * @dev Can only be called by the veto holder
      * @dev Transferring the veto power immediately invalidates all previous approvals
-     * @dev Transferring to the zero address makes the veto power unnecessary
-     * @dev Transferring to a dead address (e.g. vite_ffff...) prevents any further approvals
+     * @dev The zero address disables the veto requirement. An unreachable nonzero
+     * holder prevents further veto approvals.
      *
      * @param _newHolder Address of the new veto holder
      * @param transferToZero Safety check when transferring to the zero address
@@ -858,10 +847,7 @@ contract Controller is IController, ReentrancyGuard {
         );
     }
 
-    // The following is an instruction for the custom preprocessor implemented in unit tests
-    // It adds two methods (getTime() and setTime(uint256)) which allow to manipulate the
-    // block.timestamp value in tests
-
+    // Tests inject a controllable clock here.
     // TMP-TIMESTAMP-METHODS
 
 }

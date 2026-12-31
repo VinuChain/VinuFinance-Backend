@@ -19,7 +19,7 @@ interface IControllerWhitelist {
 contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     using SafeERC20 for IERC20;
 
-    // Minimum period between adding liqudity and removing it, in seconds
+    // Minimum period between adding liquidity and removing it, in seconds
     uint256 constant MIN_LPING_PERIOD = 120;
 
     // Minimum loan tenor, in seconds
@@ -46,7 +46,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     // Loan token
     IERC20 loanCcyToken;
 
-    // Total LP shares. Denominated and discretized in 1/1000th of minLiquidity
+    // When no shares exist, a deposit mints 1000 shares per minLiquidity. Otherwise it mints pro rata.
     uint128 totalLpShares;
 
     // Loan duration, in seconds
@@ -118,11 +118,12 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
      * @dev Solidity has a stack limit which prevents having too many parameters.
      * As a workaround, we use two-element arrays when it's sufficiently intuitive
      *
-     * @param _tokens [loanCcyToken, collCcyToken] Tokens used for the pool
+     * @param _tokens Loan token followed by collateral token
+     * @param _collTokenDecimals Number of decimal places used by the collateral token
      * @param _loanTenor Duration of a loan, in seconds
      * @param _maxLoanPerColl Maximum loan per unit of collateral, denominated in loanCcy decimals
      * @param _rs [r1, r2] Interest rate parameters, denominated in BASE and w.r.t. tenor (i.e., not annualized)
-     * @param _liquidityBnds [liquidityBnd1, liquidityBnd2] Liqudity parameters, denominated in loanCcy decimals
+     * @param _liquidityBnds Lower and upper liquidity bounds, denominated in loanCcy decimals
      * @param _minLoan Minimum loan, denominated in loanCcy decimals
      * @param _creatorFee Protocol revenue fee, denominated in BASE
      * @param _minLiquidity Minimum liquidity, denominated in loanCcy decimals
@@ -229,9 +230,10 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     /**
      * @notice Adds liquidity to the pool
      *
-     * @param _onBehalfOf Address to add liquidity on behalf of
-     * @param _deadline Deadline for the transaction
-     * @param _referralCode Referral code. Optional
+     * @param _onBehalfOf Recipient of the LP shares
+     * @param _sendAmount Amount of the loan token to transfer from the caller
+     * @param _deadline Last timestamp at which the deposit is accepted
+     * @param _referralCode Code recorded in the AddLiquidity event
      */
     function addLiquidity(
         address _onBehalfOf,
@@ -241,7 +243,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     ) external override payable nonReentrant whenNotPaused {
         require(msg.value == 0, "Native value unsupported.");
         _requirePoolWhitelisted();
-        // verify LP info and eligibility
         checkTimestamp(_deadline);
         checkSenderApproval(_onBehalfOf, IBasePool.ApprovalTypes.ADD_LIQUIDITY);
 
@@ -253,7 +254,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             uint32 earliestRemove
         ) = _addLiquidity(_onBehalfOf, _sendAmount);
 
-
         _updateRewardAndSend(
             _onBehalfOf,
             uint256(lastTrackedLiquidity[_onBehalfOf]) + uint256(_sendAmount)
@@ -263,7 +263,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         if (dust > 0) {
             _depositRevenue(loanCcyToken, dust);
         }
-        // spawn event
         emit AddLiquidity(
             _onBehalfOf,
             _sendAmount,
@@ -277,8 +276,8 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Removes liquidity from the pool. The removed amount is
-     * propositional to the number of shares
+     * @notice Burns LP shares and pays the caller a proportion of the liquidity above the reserve.
+     * @dev A delegate needs REMOVE_LIQUIDITY approval.
      * 
      * @param _onBehalfOf Address to remove liquidity on behalf of
      * @param numShares Number of shares to remove
@@ -287,13 +286,8 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         address _onBehalfOf,
         uint128 numShares
     ) external override nonReentrant {
-        // NOTE: no clear of lastAddOfTxOrigin here. The same-block flash-loan guard
-        // (set in _addLiquidity, checked in borrow) stores block.timestamp and is
-        // compared against the *current* block.timestamp, so it self-expires the
-        // moment the block advances — no explicit clear is needed. Do NOT re-key a
-        // clear to tx.origin here: that would let an attacker add -> removeLiquidity
-        // -> borrow within a single block and bypass the guard (strictly worse).
-        // verify LP info and eligibility
+        // Do not clear lastAddOfTxOrigin on removal. The origin must still be
+        // unable to borrow until the timestamp changes, even after a full exit.
         checkSenderApproval(
             _onBehalfOf,
             IBasePool.ApprovalTypes.REMOVE_LIQUIDITY
@@ -310,7 +304,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             revert("Too early to remove.");
         uint256 _totalLiquidity = totalLiquidity;
         uint128 _totalLpShares = totalLpShares;
-        // update state of pool
         uint256 liquidityRemoved = Math.mulDiv(
             numShares,
             _totalLiquidity - minLiquidity,
@@ -333,7 +326,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         if (liquidityRemoved > 0) {
             _transferExact(loanCcyToken, msg.sender, liquidityRemoved);
         }
-        // spawn event
         emit RemoveLiquidity(
             _onBehalfOf,
             liquidityRemoved,
@@ -357,7 +349,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
      * @param _minLoanLimit Minimum loan amount
      * @param _maxRepayLimit Maximum repayment amount
      * @param _deadline Deadline for the transaction
-     * @param _referralCode Referral code. Optional
+     * @param _referralCode Code recorded in the Borrow event
      */
     function borrow(
         address _onBehalfOf,
@@ -375,10 +367,9 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         // LoanInfo expiry and LP cursors are uint32-backed. Do not record a
         // loan whose index would make the next cursor unrepresentable.
         require(loanIdx < type(uint32).max, "Loan index too large.");
-        // check if atomic add and borrow as well as sanity check of onBehalf address
+        // An origin that added liquidity at this timestamp cannot borrow yet.
         if (lastAddOfTxOrigin[tx.origin] == _timestamp)
             revert("Invalid operation.");
-        // get borrow terms and do checks
         (
             uint128 loanAmount,
             uint128 repaymentAmount,
@@ -393,13 +384,11 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
                 _timestamp
             );
         {
-            // update pool state
             totalLiquidity = _totalLiquidity - loanAmount;
 
             uint256 _loanIdx = loanIdx;
             uint128 _totalLpShares = totalLpShares;
 
-            // update loan info
             loanIdxToBorrower[_loanIdx] = _onBehalfOf;
             LoanInfo memory loanInfo;
             loanInfo.repayment = repaymentAmount;
@@ -409,7 +398,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             loanInfo.loanAmount = loanAmount;
             loanIdxToLoanInfo[_loanIdx] = loanInfo;
 
-            // update loan idx counter
             loanIdx = _loanIdx + 1;
         }
         {
@@ -419,10 +407,8 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             // Deposit protocol revenue in collateral currency.
             _depositRevenue(collCcyToken, _creatorFee);
 
-            // transfer loanAmount in loan ccy
             _transferExact(loanCcyToken, msg.sender, loanAmount);
         }
-        // spawn event
         emit Borrow(
             _onBehalfOf,
             loanIdx - 1,
@@ -439,17 +425,16 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     /**
      * @notice Repays a loan
      *
-     * @dev Only senders approved by the borrower can repay the loan
+     * @dev A delegate needs REPAY approval and must return the collateral to the borrower.
      *
      * @param _loanIdx Index of the loan to repay
-     * @param _recipient Address to receive the funds
+     * @param _recipient Address to receive the collateral
      */
     function repay(
         uint256 _loanIdx,
         address _recipient
     ) external payable override nonReentrant {
         require(msg.value == 0, "Native value unsupported.");
-        // verify loan info and eligibility
         if (_loanIdx == 0 || _loanIdx >= loanIdx) revert("Invalid loan index.");
         address _loanOwner = loanIdxToBorrower[_loanIdx];
 
@@ -463,25 +448,20 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         if (loanInfo.repaid) revert("Already repaid.");
         if (timestamp == loanInfo.expiry - loanTenor)
             revert("Cannot repay in the same block.");
-        // update loan info
         loanInfo.repaid = true;
 
         _transferFromExact(loanCcyToken, msg.sender, loanInfo.repayment);
-        // transfer collateral to _recipient (allows for possible
-        // transfer directly to someone other than payer/sender)
         _transferExact(collCcyToken, _recipient, loanInfo.collateral);
-        // spawn event
         emit Repay(_loanOwner, _loanIdx, loanInfo.repayment);
     }
 
     /**
-     * @notice Claims the rewards for a given loan
-     *
-     * @dev Only senders approved by the LP can claim the on the LP's
-     * behalf
-     *
-     * @param _onBehalfOf Address to claim on behalf of
-     * @param _loanIdxs Indices of the loans to claim for
+     * @notice Claims an LP's share of repayments and collateral for consecutive loans.
+     * @dev A delegate needs CLAIM approval and, for reinvestment, ADD_LIQUIDITY approval.
+     * @param _onBehalfOf LP whose position is settled
+     * @param _loanIdxs Consecutive loan indices starting at the next claimable index
+     * @param _isReinvested Whether to reinvest eligible repayments for the LP
+     * @param _deadline Last valid timestamp for a reinvestment request. Ignored otherwise.
      */
     function claim(
         address _onBehalfOf,
@@ -489,7 +469,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         bool _isReinvested,
         uint256 _deadline
     ) external override nonReentrant {
-        // check if reinvested is chosen that deadline is valid and sender can add liquidity on behalf of
         if (_isReinvested) {
             claimReinvestmentCheck(_deadline, _onBehalfOf);
         }
@@ -503,7 +482,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         (uint128 lastLiquidity, uint32 timeSinceLastReward) = _updateReward(_onBehalfOf, _satSub(lastTrackedLiquidity[_onBehalfOf], claimInfo.loanAmount));
 
         if (reinvestedAmount > 0) {
-            // Note that 0 time has elapsed since the previous update, so no funds should be awarded
+            // The first update already settled this interval on the previous balance.
             _updateReward(
                 _onBehalfOf,
                 uint256(lastTrackedLiquidity[_onBehalfOf]) + reinvestedAmount
@@ -520,7 +499,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             reinvestedAmount
         );
 
-        // spawn event
         emit Claim(_onBehalfOf, _loanIdxs, claimInfo.repayments, claimInfo.collateral);
     }
 
@@ -571,20 +549,10 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Sets the approvals for a given address
-     *
-     * @dev The approvals are packed into a single uint256, with the
-     * least significant 5 bits representing the approvals for the
-     * following ApprovalTypes (0 = least significant bit):
-     * 0: REPAY
-     * 1: ADD_LIQUIDITY
-     * 2: REMOVE_LIQUIDITY
-     * 3: CLAIM
-     * 4: FORCE_REWARD_UPDATE
-     * For example, 10100 would set the approvals for FORCE_REWARD_UPDATE and REMOVE_LIQUIDITY.
-     * 
-     * @param _approvee Address to set approvals for
-     * @param _packedApprovals Packed approvals
+     * @notice Replaces the actions an address may perform on the caller's behalf.
+     * @param _approvee Address receiving the permissions
+     * @param _packedApprovals In order from bit 0 to bit 4, REPAY, ADD_LIQUIDITY,
+     * REMOVE_LIQUIDITY, CLAIM and FORCE_REWARD_UPDATE. Higher bits are ignored.
      */
     function setApprovals(
         address _approvee,
@@ -703,7 +671,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
      * @return _loanTenor Loan tenor (in seconds)
      * @return _totalLiquidity Total liquidity
      * @return _totalLpShares Total LP shares
-     * @return _rewardCoefficient : Reward coefficient
+     * @return _rewardCoefficient Reward coefficient
      * @return _loanIdx Loan index
      */
     function getPoolInfo()
@@ -736,10 +704,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     /**
      * @notice Returns the terms for a hypothetical loan
      *
-     * @dev Refer to the whitepaper for an in-depth explanation
-     * of the interest rate calculation
-     *
-     * @param _inAmountAfterFees Amount of deposited collCcyToken, after transfer fees
+     * @param _inAmountAfterFees Collateral amount before the protocol fee is deducted
      *
      * @return loanAmount Amount of loanCcyToken to borrow
      * @return repaymentAmount Amount of loanCcyToken to repay
@@ -761,7 +726,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             uint256 _totalLiquidity
         )
     {
-        // compute terms (as uint256)
         _creatorFee = Math.mulDiv(_inAmountAfterFees, creatorFee, BASE);
         uint256 pledge = _inAmountAfterFees - _creatorFee;
         _totalLiquidity = totalLiquidity;
@@ -777,7 +741,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         if (loan < minLoan) revert("Loan too small.");
         uint256 postLiquidity = _totalLiquidity - loan;
         require(postLiquidity >= minLiquidity, "Insufficient post-borrow liquidity.");
-        // we use the average rate to calculate the repayment amount
         uint256 avgRate = Math.average(
             getRate(_totalLiquidity - minLiquidity),
             getRate(postLiquidity - minLiquidity)
@@ -789,7 +752,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         uint256 interest = _mulDivOrMax(loan, avgRate, BASE);
         require(interest <= type(uint256).max - loan, "Repayment too large.");
         uint256 repayment = loan + interest;
-        // return terms (as uint128)
         require(loan <= type(uint128).max, "Loan amount too large.");
         loanAmount = uint128(loan);
         require(repayment <= type(uint128).max, "Repayment amount too large.");
@@ -940,15 +902,12 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Function which transfers collateral and repayments of claims and reinvests
-     *
-     * @dev This function will reinvest the loan currency only (and only of course if _isReinvested is true)
-     *
-     * @param _onBehalfOf LP address which is owner or has approved sender to claim on their behalf (and possibly reinvest)
-    * @param _repayments Total repayments (loan currency) after all claims processed
-    * @param _collateral Total collateral (collateral currency) after all claims processed
-    * @param _isReinvested Flag for if LP wants claimed loanCcy to be re-invested
-     * @param _reinvestedAmount Portion of repayments that can mint LP shares
+     * @notice Reinvests eligible repayments for the LP and pays the caller the collateral and any other repayments.
+     * @param _onBehalfOf LP credited with any new shares
+     * @param _repayments Total loan token repayments for this claim
+     * @param _collateral Collateral due for this claim
+     * @param _isReinvested Whether the LP requested reinvestment
+     * @param _reinvestedAmount Repayments eligible to mint LP shares
      */
     function claimTransferAndReinvestment(
         address _onBehalfOf,
@@ -959,7 +918,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     ) internal {
         if (_repayments > 0) {
             if (_isReinvested && _reinvestedAmount > 0) {
-                // allows reinvestment and transfer of any dust from claim functions
                 (
                     uint256 dust,
                     uint256 newLpShares,
@@ -968,7 +926,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
                 if (dust > 0) {
                     _depositRevenue(loanCcyToken, dust);
                 }
-                // spawn event
                 emit Reinvest(
                     _onBehalfOf,
                     _reinvestedAmount,
@@ -977,28 +934,22 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
                     loanIdx
                 );
             } else {
-                // A repayment too small to mint one share is still claimable;
-                // pay it out rather than reverting or crediting the tracker.
+                // A repayment can still be paid out if it is too small to mint a share.
                 _transferExact(loanCcyToken, msg.sender, _repayments);
             }
         }
-        // transfer collateral
         if (_collateral > 0) {
             _transferExact(collCcyToken, msg.sender, _collateral);
         }
     }
 
     /**
-     * @notice Helper function when adding liquidity
-     *
-     * @dev This function is called by addLiquidity, but also
-     * by claimants who would like to reinvest their loanCcy
-     * portion of the claim
+     * @notice Mints LP shares for a deposit or reinvested repayments.
      *
      * @param _onBehalfOf Recipient of the LP shares
-     * @param _inAmountAfterFees Net amount of what was sent by LP minus fees
+     * @param _inAmountAfterFees Amount of the loan token to add
      *
-     * @return dust If no LP shares, dust is any remaining excess liquidity (i.e. minLiquidity and rounding)
+     * @return dust Liquidity left in the pool before a new first deposit, or zero if shares exist
      * @return newLpShares Amount of new LP shares to be credited to LP.
      * @return earliestRemove Earliest timestamp from which LP is allowed to remove liquidity
      */
@@ -1011,10 +962,8 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     {
         uint256 _totalLiquidity = totalLiquidity;
         if (_inAmountAfterFees < minLiquidity / 1000) revert("Invalid add amount.");
-        // retrieve lpInfo of sender
         LpInfo storage lpInfo = addrToLpInfo[_onBehalfOf];
 
-        // calculate new lp shares
         if (totalLpShares == 0) {
             require(_inAmountAfterFees > minLiquidity, "Initial liquidity must exceed minimum.");
             dust = _totalLiquidity;
@@ -1044,7 +993,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             "Liquidity too large."
         );
         totalLiquidity = _totalLiquidity + _inAmountAfterFees;
-        // update LP info
         bool isFirstAddLiquidity = lpInfo.fromLoanIdx == 0;
         if (isFirstAddLiquidity) {
             require(loanIdx <= type(uint32).max, "Loan index too large.");
@@ -1060,7 +1008,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         );
         earliestRemove = uint32(block.timestamp + MIN_LPING_PERIOD);
         lpInfo.earliestRemove = earliestRemove;
-        // keep track of add timestamp per tx origin to check for atomic add and borrows/rollOvers
+        // The borrow check covers both direct deposits and reinvestments.
         lastAddOfTxOrigin[tx.origin] = block.timestamp;
     }
 
@@ -1090,12 +1038,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Function which updates array (and possibly array pointer) info
-     *
-     * @dev There are many different cases depending on if shares over time is length 1,
-     * if the LP fromLoanId = loanIdx, if last value of loanIdxsWhereSharesChanged = loanIdx,
-     * and possibly on the value of the penultimate shares over time array = newShares...
-     * further discussion of all cases is provided in the whitepaper
+     * @notice Updates the LP's share history and preserves the share counts needed for unclaimed loans.
      *
      * @param _lpInfo Struct of the info for the current LP
      * @param _newLpShares Amount of new LP shares to add/remove from current LP position
@@ -1121,28 +1064,13 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         bool loanCheck = (_originalLoanIdxsLen > 0 &&
             _lpInfo.loanIdxsWhereSharesChanged[_originalLoanIdxsLen - 1] ==
             _loanIdx);
-        // if LP has claimed all possible loans that were taken out (fromLoanIdx = loanIdx)
+        // When the LP is caught up, keep the cursor on the latest share count.
         if (_lpInfo.fromLoanIdx == _loanIdx) {
-            /**
-                if shares length has one value, OR
-                if loanIdxsWhereSharesChanged array is non empty
-                and the last value of the array is equal to current loanId
-                then we go ahead and overwrite the lastShares array.
-                We do not have to worry about popping array in second case
-                because since fromLoanIdx == loanIdx, we know currSharePtr is
-                already at end of the array, and therefore can never get stuck
-            */
+            // Reuse the last entry when it is the only one or already starts at
+            // the next loan. Otherwise advance the cursor with the new entry.
             if (_originalSharesLen == 1 || loanCheck) {
                 _lpInfo.sharesOverTime[_originalSharesLen - 1] = newShares;
             }
-            /**
-            if loanIdxsWhereSharesChanged array is non empty
-            and the last value of the array is NOT equal to current loanId
-            then we go ahead and push a new value onto both arrays and increment currSharePtr
-            we can safely increment share pointer because we know if fromLoanIdx is == loanIdx
-            then currSharePtr has to already be length of original shares over time array - 1 and
-            we want to keep it at end of the array 
-            */
             else {
                 require(_lpInfo.currSharePtr < type(uint32).max, "LP history too large.");
                 pushLpArrays(_lpInfo, newShares, _loanIdx);
@@ -1151,40 +1079,23 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
                 }
             }
         }
-        /**
-            fromLoanIdx is NOT equal to loanIdx in this case, but
-            loanIdxsWhereSharesChanged array is non empty
-            and the last value of the array is equal to current loanId.        
-        */
         else if (loanCheck) {
-            /**
-                The value in the shares array before the last array
-                In this case we are going to pop off the last values.
-                Since we know that if currSharePtr was at end of array and loan id is still equal to last value
-                on the loanIdxsWhereSharesUnchanged array, this would have meant that fromLoanIdx == loanIdx
-                and hence, no need to check if currSharePtr needs to decrement
-            */
+            // No loan has used the latest entry. Restoring the previous share
+            // count removes this boundary without moving the earlier claim cursor.
             if (_lpInfo.sharesOverTime[_originalSharesLen - 2] == newShares) {
                 _lpInfo.sharesOverTime.pop();
                 _lpInfo.loanIdxsWhereSharesChanged.pop();
             }
-            // if next to last shares over time value is not same as newShares,
-            // then just overwrite last share value
             else {
                 _lpInfo.sharesOverTime[_originalSharesLen - 1] = newShares;
             }
         } else {
-            // if the previous conditions are not met then push newShares onto shares over time array
-            // and push global loan index onto loanIdxsWhereSharesChanged
             pushLpArrays(_lpInfo, newShares, _loanIdx);
         }
     }
 
     /**
-     * @notice Helper function that pushes onto both LP Info arrays
-     *
-     * @dev This function is called by updateLpArrays function in two cases when both
-     * LP Info arrays, sharesOverTime and loanIdxsWhereSharesChanged, are pushed onto
+     * @notice Records the new share count and the first loan index to which it applies.
      *
      * @param _lpInfo Struct of the info for the current LP
      * @param _newShares New amount of LP shares pushed onto sharesOverTime array
@@ -1202,11 +1113,9 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Helper function when user is borrowing
+     * @notice Checks the quoted loan against the borrower's limits and sets its expiry.
      *
-     * @dev This function is called by borrow
-     *
-     * @param _inAmountAfterFees Net amount of what was sent by borrower minus fees
+     * @param _inAmountAfterFees Collateral amount before the protocol fee is deducted
      * @param _minLoanLimit Minimum loan currency amount acceptable to borrower
      * @param _maxRepayLimit Maximum allowable loan currency amount borrower is willing to repay
      * @param _timestamp Time that is used to set loan expiry
@@ -1216,7 +1125,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
      * @return pledgeAmount Amount of collCcy reclaimable upon repayment
      * @return expiry Timestamp after which loan expires
      * @return _creatorFee Protocol revenue fee levied for using the protocol
-     * @return _totalLiquidity Updated total liquidity (pre-borrow)
+     * @return _totalLiquidity Total pool liquidity before the loan
      */
     function _borrow(
         uint128 _inAmountAfterFees,
@@ -1235,7 +1144,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
             uint256 _totalLiquidity
         )
     {
-        // get and verify loan terms
         (
             loanAmount,
             repaymentAmount,
@@ -1253,14 +1161,9 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Helper function called whenever a function needs to check a deadline
-     *
-     * @dev This function is called by addLiquidity, borrow, and if reinvestment on claiming,
-     * it will be called by claimReinvestmentCheck
-     *
-     * @param _deadline Last timestamp after which function will revert
-     *
-     * @return timestamp Current timestamp passed back to function
+     * @notice Reverts if the deadline has passed.
+     * @param _deadline Last valid timestamp
+     * @return timestamp Current block timestamp
      */
     function checkTimestamp(
         uint256 _deadline
@@ -1270,11 +1173,8 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Helper function called whenever reinvestment is possible
-     *
-     * @dev This function is called by claim and claimFromAggregated if reinvestment is desired
-     *
-     * @param _deadline Last timestamp after which function will revert
+     * @notice Checks pool eligibility, the deadline and permission to reinvest.
+     * @param _deadline Last valid timestamp
      * @param _onBehalfOf Recipient of the reinvested LP shares
      */
     function claimReinvestmentCheck(
@@ -1310,13 +1210,9 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     }
 
     /**
-     * @notice Helper function checks if function caller is a valid sender
-     *
-     * @dev This function is called by addLiquidity, removeLiquidity, repay,
-     * claim, claimFromAggregated, claimReinvestmentCheck (ADD_LIQUIDITY)
-     *
-     * @param _ownerOrBeneficiary Address which will be owner or beneficiary of transaction if approved
-     * @param _approvalType Type of approval requested { REPAY, ADD_LIQUIDITY, REMOVE_LIQUIDITY, CLAIM }
+     * @notice Requires the caller to be the account itself or an approved delegate.
+     * @param _ownerOrBeneficiary Account on whose behalf the action is taken
+     * @param _approvalType Action to check in ApprovalTypes
      */
     function checkSenderApproval(
         address _ownerOrBeneficiary,
@@ -1379,15 +1275,12 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
 
     /**
      * @notice Saturating subtraction (floors at 0) for the reward tracker.
-     * @dev Audit task P2 (finding S1). The reward tracker `lastTrackedLiquidity`
-     * is credited with raw principal on add but decremented by the share-VALUE of
-     * a position on exit/claim; the per-share value rises over time, so the
-     * decrement can exceed the tracker. A plain checked subtraction would revert
-     * (Panic 0x11) and permanently lock removeLiquidity/claim for that LP. Flooring
-     * at 0 cannot over-credit rewards: the reward sent is computed on the OLD
-     * tracker value (before this subtraction), and a smaller new value can only
-     * under-credit the NEXT interval — never inflate `_liquidity` beyond pool
-     * inflow.
+     * @dev An exit or claim can deduct more than the credited principal. The
+     * floor keeps settlement possible. Rewards for the elapsed interval use
+     * the old balance, and a zero balance accrues nothing in the next interval.
+     * @param a Tracked principal before settlement
+     * @param b Liquidity removed or loan principal settled
+     * @return Remaining tracked principal, floored at zero
      */
     function _satSub(uint256 a, uint256 b) internal pure returns (uint256) {
         return a > b ? a - b : 0;
@@ -1431,7 +1324,7 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
     /**
      * @notice Helper function to send the reward to the pool controller
      *
-     * @param _account Acount for which the reward is being sent
+     * @param _account Account for which the reward is being sent
      * @param _liquidity Liquidity of the account
      * @param _timeSinceLastReward Time since the last reward was sent
      */
@@ -1659,10 +1552,6 @@ contract BasePool is IBasePool, Pausable, ReentrancyGuard, IPausable {
         _unpause();
     }
 
-
-    // The following is an instruction for the custom preprocessor implemented in unit tests
-    // It adds two methods (getTime() and setTime(uint256)) which allow to manipulate the
-    // block.timestamp value in tests
-
+    // Tests inject a controllable clock and a loan index setter here.
     // TMP-TIMESTAMP-METHODS
 }

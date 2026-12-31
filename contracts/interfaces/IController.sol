@@ -144,21 +144,19 @@ interface IController is IERC165 {
     function depositRevenue (IERC20 _token, uint256 _amount) payable external;
 
     /**
-     * @notice Requests distributing the vote token as reward
-     *
-     * @dev Can only be called by whitelisted pools
-     * @dev _requestIdx is used to prevent duplicated requests
-     *
-     * @param _account Account to distribute the vote token to
-     * @param _liquidity Liquidity of the awardee
-     * @param _duration Duration of the deposit by the awardee
-     * @param _rewardCoefficient Reward coefficient of the awarding pool
+     * @notice Credits an account with rewards for a liquidity interval.
+     * @dev Only a whitelisted pool can request a credit.
+     * @param _account Account to credit
+     * @param _liquidity Tracked liquidity during the interval
+     * @param _duration Length of the interval in seconds
+     * @param _rewardCoefficient Reward coefficient of the requesting pool
+     * @return amount Reward credited, capped by the remaining reward supply
      */
     function requestTokenDistribution(address _account, uint128 _liquidity, uint32 _duration, uint96 _rewardCoefficient) external returns (uint256 amount);
 
     /**
      * @notice Retries a previously requested reward amount for an account.
-     * @dev The pool may call this only for its own pending reward debt.
+     * @dev Only a whitelisted pool can call this. BasePool limits the request to its pending debt.
      */
     function requestTokenDistributionExact(address _account, uint256 _amount) external returns (uint256 amount);
 }

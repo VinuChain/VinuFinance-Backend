@@ -94,22 +94,21 @@ interface IBasePool {
     }
 
     struct LpInfo {
-        // lower bound loan idx (incl.) from which LP is entitled to claim; gets updated with every claim
+        // First loan index in the remaining claim range.
         uint32 fromLoanIdx;
         // timestamp from which on LP is allowed to remove liquidity
         uint32 earliestRemove;
-        // current share pointer to indicate which sharesOverTime element to be used fromLoanIdx until loanIdxsWhereSharesChanged[currSharePtr] or, if
-        // out-of-bounds, until global loan idx
+        // Index into sharesOverTime for fromLoanIdx.
         uint32 currSharePtr;
-        // array of len n, with elements representing number of sharesOverTime and new elements being added for consecutive adding/removing of liquidity
+        // The last entry holds the LP's current shares.
         uint256[] sharesOverTime;
-        // array of len n-1, with elements representing upper bound loan idx bounds (excl.); LP can claim until loanIdxsWhereSharesChanged[i] with
-        // sharesOverTime[i]; and if index i is out-of-bounds of loanIdxsWhereSharesChanged[] then LP can claim up until latest loan idx with sharesOverTime[i]
+        // Entry i is the exclusive upper loan index for sharesOverTime[i].
+        // The current share count has no upper bound in this array.
         uint256[] loanIdxsWhereSharesChanged;
     }
 
     struct LoanInfo {
-        // repayment amount due (post potential fees) to reclaim collateral
+        // Exact loan token repayment required to reclaim collateral.
         uint128 repayment;
         // reclaimable collateral amount
         uint128 collateral;
@@ -142,13 +141,12 @@ interface IBasePool {
     }
 
     /**
-     * @notice Function which adds to an LPs current position
-     * @dev This function will update loanIdxsWhereSharesChanged only if not
-     * the first add. If address on behalf of is not sender, then sender must have permission.
+     * @notice Deposits the caller's loan tokens for an LP.
+     * @dev A delegate needs ADD_LIQUIDITY approval.
      * @param _onBehalfOf Recipient of the LP shares
-     * @param _sendAmount Amount to deposit
-     * @param _deadline Last timestamp after which function will revert
-     * @param _referralCode Will possibly be used later to reward referrals
+     * @param _sendAmount Amount of the loan token to transfer from the caller
+     * @param _deadline Last timestamp at which the deposit is accepted
+     * @param _referralCode Code recorded in the AddLiquidity event
      */
     function addLiquidity(
         address _onBehalfOf,
@@ -158,10 +156,8 @@ interface IBasePool {
     ) payable external;
 
     /**
-     * @notice Function which removes shares from an LPs
-     * @dev This function will update loanIdxsWhereSharesChanged and
-     * shareOverTime arrays in lpInfo. If address on behalf of is not
-     * sender, then sender must have permission to remove on behalf of owner.
+     * @notice Burns LP shares and pays the caller a proportion of the liquidity above the reserve.
+     * @dev A delegate needs REMOVE_LIQUIDITY approval.
      * @param _onBehalfOf Owner of the LP shares
      * @param numSharesRemove Amount of LP shares to remove
      */
@@ -171,15 +167,13 @@ interface IBasePool {
     ) external;
 
     /**
-     * @notice Function which allows borrowing from the pool
-     * @dev Borrowing is self-only: the caller provides collateral, receives
-     * the loan proceeds, and becomes the recorded borrower.
+     * @notice The caller provides collateral, receives the loan and becomes the borrower.
      * @param _onBehalf Must equal the caller and becomes owner of the loan
      * @param _sendAmount Amount of collateral to send
      * @param _minLoan Minimum loan currency amount acceptable to borrower
      * @param _maxRepay Maximum allowable loan currency amount borrower is willing to repay
      * @param _deadline Timestamp after which transaction will be void
-     * @param _referralCode Code for later possible rewards in referral program
+     * @param _referralCode Code recorded in the Borrow event
      */
     function borrow(
         address _onBehalf,
@@ -191,9 +185,9 @@ interface IBasePool {
     ) payable external;
 
     /**
-     * @notice Function which allows repayment of a loan
-     * @dev The sent amount of loan currency must be sufficient to account
-     * for any fees on transfer (if any)
+     * @notice Repays a loan and releases the collateral.
+     * @dev The caller and pool balances must change by the exact repayment amount.
+     * A delegate needs REPAY approval and must return the collateral to the borrower.
      * @param _loanIdx Index of the loan to be repaid
      * @param _recipient Address that will receive the collateral transfer
      */
@@ -203,17 +197,13 @@ interface IBasePool {
     ) payable external;
 
     /**
-     * @notice Function which handles individual claiming by LPs
-     * @dev This function is more expensive, but needs to be used when LP
-     * changes position size in the middle of smallest aggregation block
-     * or if LP wants to claim some of the loans before the expiry time
-     * of the last loan in the aggregation block. _loanIdxs must be increasing array.
-     * If address on behalf of is not sender, then sender must have permission to claim.
-     * As well if reinvestment ootion is chosen, sender must have permission to add liquidity
-     * @param _onBehalfOf LP address which is owner or has approved sender to claim on their behalf (and possibly reinvest)
-     * @param _loanIdxs Loan indices on which LP wants to claim
-     * @param _isReinvested Flag for if LP wants claimed loanCcy to be re-invested
-     * @param _deadline Deadline if reinvestment occurs. (If no reinvestment, this is ignored)
+     * @notice Claims an LP's share of repayments and collateral for consecutive loans.
+     * @dev The caller receives the collateral and any repayments that are not reinvested.
+     * A delegate needs CLAIM approval and, for reinvestment, ADD_LIQUIDITY approval.
+     * @param _onBehalfOf LP whose position is settled
+     * @param _loanIdxs Consecutive loan indices starting at the next claimable index
+     * @param _isReinvested Whether to reinvest eligible repayments for the LP
+     * @param _deadline Last valid timestamp for a reinvestment request. Ignored otherwise.
      */
     function claim(
         address _onBehalfOf,
@@ -236,18 +226,17 @@ interface IBasePool {
         external
         returns (uint256 credited);
 
-
     /**
-     * @notice Function which sets approval for another to perform a certain function on sender's behalf
-     * @param _approvee This address is being given approval for the action(s) by the current sender
-     * @param _packedApprovals Packed boolean flags to set which actions are approved or not approved,
-     * where e.g. "00001" refers to ApprovalTypes.Repay (=0) and "10000" to ApprovalTypes.Claim (=4)
+     * @notice Replaces the actions an address may perform on the caller's behalf.
+     * @param _approvee Address receiving the permissions
+     * @param _packedApprovals Bit 0 selects REPAY, bit 1 ADD_LIQUIDITY, bit 2 REMOVE_LIQUIDITY,
+     * bit 3 CLAIM and bit 4 FORCE_REWARD_UPDATE. Higher bits are ignored.
      */
     function setApprovals(address _approvee, uint256 _packedApprovals) external;
 
     /**
-     * @notice Function which gets all LP info
-     * @dev fromLoanIdx = 0 can be utilized for checking if someone had been an LP in the pool
+     * @notice Returns the LP's claim cursor, withdrawal time and share history.
+     * @dev A zero fromLoanIdx means the account has never held shares in this pool.
      * @param _lpAddr Address for which LP info is being retrieved
      * @return fromLoanIdx Lower bound loan idx (incl.) from which LP is entitled to claim
      * @return earliestRemove Earliest timestamp from which LP is allowed to remove liquidity
@@ -276,8 +265,7 @@ interface IBasePool {
     function getCurrentLpShares(address _lpAddr) external view returns (uint256 currentShares);
 
     /**
-     * @notice Function which returns rate parameters need for interest rate calculation
-     * @dev This function can be used to get parameters needed for interest rate calculations
+     * @notice Returns the liquidity bounds and rates used to price loans.
      * @return _liquidityBnd1 Amount of liquidity the pool needs to end the reciprocal (hyperbola)
      * range and start "target" range
      * @return _liquidityBnd2 Amount of liquidity the pool needs to end the "target" range and start flat rate
@@ -295,14 +283,13 @@ interface IBasePool {
         );
 
     /**
-     * @notice Function which returns pool information
-     * @dev This function can be used to get pool information
+     * @notice Returns the pool parameters and current balances.
      * @return _loanCcyToken Loan currency
      * @return _collCcyToken Collateral currency
      * @return _maxLoanPerColl Maximum loan amount per pledged collateral unit
      * @return _minLoan Minimum loan size
      * @return _loanTenor Loan tenor
-     * @return _totalLiquidity Total liquidity available for loans
+     * @return _totalLiquidity Total pool liquidity including the minimum reserve
      * @return _totalLpShares Total LP shares
      * @return _rewardCoefficient Coefficient for LP rewards
      * @return _loanIdx Loan index for the next incoming loan
@@ -323,13 +310,13 @@ interface IBasePool {
         );
 
     /**
-     * @notice Function which calculates loan terms
-     * @param _inAmountAfterFees Amount of collateral currency after fees are deducted
-     * @return loanAmount Amount of loan currency to be trasnferred to the borrower
+     * @notice Quotes a loan against the given collateral.
+     * @param _inAmountAfterFees Collateral amount before the protocol fee is deducted
+     * @return loanAmount Amount of the loan token to transfer to the borrower
      * @return repaymentAmount Amount of loan currency borrower must repay to reclaim collateral
      * @return pledgeAmount Amount of collateral currency borrower retrieves upon repayment
      * @return _creatorFee Amount of collateral currency deposited as protocol revenue
-     * @return _totalLiquidity The total liquidity of the pool (pre-borrow) that is available for new loans
+     * @return _totalLiquidity Total pool liquidity before the loan, including the minimum reserve
      */
     function loanTerms(
         uint128 _inAmountAfterFees
@@ -352,11 +339,11 @@ interface IBasePool {
     function loanIdxToBorrower(uint256 loanIdx) external view returns (address);
 
     /**
-     * @notice Function returns if owner or beneficiary has approved a sender address for a given type
-     * @param _ownerOrBeneficiary Address which will be owner or beneficiary of transaction if approved
-     * @param _sender Address which will be sending request on behalf of _ownerOrBeneficiary
-     * @param _approvalType Type of approval requested { REPAY, ADD_LIQUIDITY, REMOVE_LIQUIDITY, CLAIM }
-     * @return _approved True if approved, false otherwise
+     * @notice Checks a delegate's permission for one action.
+     * @param _ownerOrBeneficiary Account granting the permission
+     * @param _sender Delegate to check
+     * @param _approvalType Action to check in ApprovalTypes
+     * @return _approved Whether the delegate has this permission
      */
     function isApproved(
         address _ownerOrBeneficiary,
