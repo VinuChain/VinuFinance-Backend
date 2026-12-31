@@ -206,8 +206,6 @@ const deployController = () => controllerContractBlueprint.deploy(
     deployer.address
 )
 
-const REWARD_SUPPLY = 10_000_000
-
 const rewardFor = (liquiditySeconds: number) =>
     BigNumber.from(REWARD_COEFFICIENT).mul(liquiditySeconds).div(MONE)
 
@@ -219,7 +217,7 @@ const checkFirstReward = async (account: string, liquiditySeconds: number) => {
 const whitelistContract = async (withdrawVoteToken = false) => {
     if (await controllerContract.poolWhitelisted(contract.address)) return
     const [manager] = await newUsers([ [VOTE_TOKEN, 10000100] ])
-    await controllerContract.connect(manager).depositRewardSupply(REWARD_SUPPLY)
+    await controllerContract.connect(manager).depositRewardSupply(10_000_000)
 
     await controllerContract.connect(manager).depositVoteToken(String(100))
 
@@ -5735,7 +5733,6 @@ describe('test BasePool', function () {
             await checkQuery('rewardBalance', [alice.address], [0], controllerContract)
             await checkQuery('rewardBalance', [bob.address], [0], controllerContract)
 
-            // The contract doesn't allow atomic addLiquidity+borrow
             await setTime(loanTime)
 
             await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
@@ -5844,7 +5841,6 @@ describe('test BasePool', function () {
             await checkQuery('rewardBalance', [alice.address], [0], controllerContract)
             await checkQuery('rewardBalance', [bob.address], [0], controllerContract)
 
-            // The contract doesn't allow atomic addLiquidity+borrow
             await setTime(loanTime)
 
             await contract.connect(charlie).borrow(charlie.address, // onBehalfOf
