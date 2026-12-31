@@ -6,7 +6,7 @@ advisory, including a summary whose advisory records are incomplete, and any
 audit that covered no dependencies. Lower severities are listed in the emitted
 report.
 
-As of 2026-12-29 both the production and full audits report 9 low, 0 moderate,
+As of 2026-12-31 both the production and full audits report 9 low, 0 moderate,
 0 high and 0 critical findings. All nine are for `elliptic`.
 To refresh this section:
 
