@@ -116,25 +116,25 @@ EmergencyWithdrawal
 
 ```
     ┌─────────────────────────────────────────────────────────────────────────┐
-    │                         Controller Governance                            │
+    │                         Controller Governance                           │
     ├─────────────────────────────────────────────────────────────────────────┤
     │                                                                         │
     │  1. User deposits vote tokens                                           │
-    │     depositVoteToken() ──► voteTokenBalance[user] += amount            │
+    │     depositVoteToken() ──► voteTokenBalance[user] += amount             │
     │                                                                         │
     │  2. User creates proposal                                               │
     │     createProposal(target, action, deadline)                            │
     │     Actions: PAUSE, UNPAUSE, WHITELIST, DEWHITELIST                     │
     │                                                                         │
     │  3. Users vote on proposal                                              │
-    │     vote(proposalIdx) ──► totalVotes += votingPower                    │
+    │     vote(proposalIdx) ──► totalVotes += votingPower                     │
     │                                                                         │
-    │  4. A vote or veto decision checks the threshold and executes if eligible│
+    │  4. A vote or veto decision checks whether the proposal can execute.    │
     │     PAUSE/UNPAUSE: pool.pause() or pool.unpause()                       │
-    │     WHITELIST: poolWhitelisted[pool] = true                            │
-    │     DEWHITELIST: poolWhitelisted[pool] = false                         │
+    │     WHITELIST: poolWhitelisted[pool] = true                             │
+    │     DEWHITELIST: poolWhitelisted[pool] = false                          │
     │                                                                         │
-    │  WHITELIST checks the pool and needs approval from any nonzero veto holder│
+    │  WHITELIST checks the pool and requires any nonzero holder to approve.  │
     │                                                                         │
     └─────────────────────────────────────────────────────────────────────────┘
 ```

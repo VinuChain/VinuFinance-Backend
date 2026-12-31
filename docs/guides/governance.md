@@ -90,23 +90,23 @@ For WHITELIST, the pool must be registered with and bound to the Controller. If 
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    Proposal Lifecycle                            │
+│                    Proposal Lifecycle                           │
 ├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  1. CREATE                                                       │
+│                                                                 │
+│  1. CREATE                                                      │
 │     └─► Proposer creates proposal with target, action, deadline │
-│                                                                  │
-│  2. VOTE                                                         │
+│                                                                 │
+│  2. VOTE                                                        │
 │     └─► Token holders vote with their stake                     │
 │     └─► Votes accumulate toward threshold                       │
-│                                                                  │
-│  3. CHECK EXECUTION on each vote or veto decision                │
-│     └─► Execute in that call if the vote threshold is met       │
+│                                                                 │
+│  3. CHECK EXECUTION on each vote or veto decision               │
+│     └─► The vote total must meet the current threshold          │
 │     └─► WHITELIST also checks the pool and any veto approval    │
-│                                                                  │
+│                                                                 │
 │  4. EXPIRED (deadline passes before execution)                  │
 │     └─► Proposal becomes inactive                               │
-│                                                                  │
+│                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
