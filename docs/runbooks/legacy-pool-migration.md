@@ -214,7 +214,7 @@ the repository scripts do not execute them.
    config, bytecode hash, total liquidity, LP shares, next loan index, every
    loan state, claims, reward state, controller balances/revenue, whitelist,
    pause state, and the RPC block hash. Store raw integers and token decimals.
-3. **Deploy the fixed generation on testnet.** Use the audited source and exact
+3. **Deploy the fixed generation on testnet.** Use the pinned source and exact
    constructor manifest. Verify bytecode, constructors, token decimals, pool
    registration, pause controls, reward coefficients, and the complete
    repay/default/claim/emergency paths. Rehearse LP exit and borrower repayment

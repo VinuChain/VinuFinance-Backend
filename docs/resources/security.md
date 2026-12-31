@@ -64,6 +64,10 @@ An LP can withdraw only their share of `totalLiquidity - minLiquidity`. Loans re
 
 ### Technical Risks
 
+#### Smart Contract Bugs
+
+The contracts may contain undiscovered vulnerabilities.
+
 #### Collateral Pricing
 
 The pool uses a fixed `maxLoanPerColl` parameter. It does not track changes in the market price of the collateral.

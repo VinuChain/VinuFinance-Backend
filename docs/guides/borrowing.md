@@ -36,7 +36,7 @@ Each pool determines:
 | `maxLoanPerColl` | Maximum loan per unit of collateral |
 | `loanTenor` | Loan duration (e.g., 30 days) |
 | `minLoan` | Minimum loan amount |
-| Interest Rate | Dynamic rate based on pool utilization |
+| Interest Rate | Dynamic rate based on available liquidity |
 
 ### Loan Calculation
 
@@ -58,7 +58,7 @@ Before borrowing, query the terms you'll receive:
     uint128 repaymentAmount,  // What you'll owe
     uint128 pledgeAmount,     // Collateral locked after the fee
     uint256 creatorFee,       // Protocol fee (legacy ABI name)
-    uint256 totalLiquidity    // Available liquidity
+    uint256 totalLiquidity    // Includes the minimum liquidity reserve
 ) = pool.loanTerms(collateralAmount);
 ```
 

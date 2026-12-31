@@ -100,9 +100,9 @@ For WHITELIST, the pool must be registered with and bound to the Controller. If 
 │     └─► Token holders vote with their stake                     │
 │     └─► Votes accumulate toward threshold                       │
 │                                                                  │
-│  3. EXECUTE (automatic when threshold reached)                   │
-│     └─► PAUSE/UNPAUSE/DEWHITELIST: executes immediately         │
-│     └─► WHITELIST: check pool and any required approval         │
+│  3. CHECK EXECUTION on each vote or veto decision                │
+│     └─► Execute in that call if the vote threshold is met       │
+│     └─► WHITELIST also checks the pool and any veto approval    │
 │                                                                  │
 │  4. EXPIRED (deadline passes before execution)                  │
 │     └─► Proposal becomes inactive                               │
@@ -150,7 +150,7 @@ Revenue can be in multiple tokens:
 
 ### Veto Holder Role
 
-A nonzero veto holder must approve WHITELIST proposals. Transferring veto power invalidates existing approvals. Transfer to the zero address removes the approval requirement.
+A nonzero veto holder must approve WHITELIST proposals. Transferring veto power invalidates existing approvals. Transfer to the zero address removes the approval requirement. The transfer itself does not check pending proposals. Another vote must trigger the check.
 
 ### Veto Approval
 
@@ -259,7 +259,7 @@ Track governance activity via events:
 | `WithdrawnVoteToken` | Tokens withdrawn |
 | `TokenClaimed` | Revenue claimed |
 | `VetoPowerTransfer` | Veto holder changed |
-| `VetoHolderApproval` | Veto approved/rejected |
+| `VetoHolderApproval` | WHITELIST approval given or withdrawn |
 
 ## Security Considerations
 

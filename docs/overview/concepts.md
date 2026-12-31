@@ -79,7 +79,7 @@ Loan = (Pledge × MaxLoanPerColl × AvailableLiquidity) /
 
 This formula ensures:
 - Larger pledges get a larger loan, but less per unit of collateral
-- Pool utilization affects loan size
+- Available liquidity affects loan size
 - No single loan can drain the pool
 
 ## Interest Rates

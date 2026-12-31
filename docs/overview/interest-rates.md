@@ -1,6 +1,6 @@
 # Interest Rates
 
-VinuFinance uses a dynamic interest rate model that adjusts based on pool liquidity utilization.
+The pool sets the rate from available liquidity (`totalLiquidity - minLiquidity`). For a loan it averages the rates before and after borrowing.
 
 ## Rate Model Overview
 
@@ -53,7 +53,7 @@ rate = r2 + (r1 - r2) × (liquidityBnd2 - liquidity) / (liquidityBnd2 - liquidit
 
 **Behavior:**
 - Linear interpolation between r1 and r2
-- Smooth transition as utilization changes
+- Smooth transition as available liquidity changes
 - This is the "normal" operating range
 
 ### 3. High Liquidity Region (Constant)

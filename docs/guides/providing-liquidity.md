@@ -35,7 +35,7 @@ Each pool has specific parameters:
 | Loan Currency | Token you'll deposit (e.g., USDT) |
 | Collateral Currency | Token borrowers pledge (e.g., WVC) |
 | Loan Tenor | Duration of loans |
-| Interest Rates | Current rates based on utilization |
+| Interest Rates | Rates based on available liquidity |
 | Min Loan | Smallest loan allowed |
 
 ### 2. Approve Token Spending

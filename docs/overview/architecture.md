@@ -129,12 +129,12 @@ EmergencyWithdrawal
     │  3. Users vote on proposal                                              │
     │     vote(proposalIdx) ──► totalVotes += votingPower                    │
     │                                                                         │
-    │  4. If threshold reached, proposal executes                             │
+    │  4. A vote or veto decision checks the threshold and executes if eligible│
     │     PAUSE/UNPAUSE: pool.pause() or pool.unpause()                       │
     │     WHITELIST: poolWhitelisted[pool] = true                            │
     │     DEWHITELIST: poolWhitelisted[pool] = false                         │
     │                                                                         │
-    │  Note: WHITELIST requires veto holder approval                          │
+    │  WHITELIST checks the pool and needs approval from any nonzero veto holder│
     │                                                                         │
     └─────────────────────────────────────────────────────────────────────────┘
 ```

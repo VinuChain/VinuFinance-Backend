@@ -202,6 +202,7 @@ Repays a loan to reclaim collateral.
 - Called after expiry
 - Already repaid
 - Repayment has the same timestamp as borrowing
+- Sender not approved
 - An approved delegate names a collateral recipient other than the borrower
 
 ---

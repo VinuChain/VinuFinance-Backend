@@ -121,7 +121,7 @@ npx hardhat verify --network vinuchain \
 
 The Controller derives `basePoolCreationCodeHash` internally as
 `keccak256(type(BasePool).creationCode)`. Confirm the deployed value matches
-the audited release artifact (the equivalent Hardhat value is
+the pinned release artifact (the equivalent Hardhat value is
 `ethers.utils.keccak256(BasePool.bytecode)`).
 
 **2. BasePool Verification**
@@ -312,7 +312,7 @@ await controller.createProposal(
     Math.floor(Date.now() / 1000) + 86400
 );
 
-// The Controller uses the configured pauseThreshold.
+// This vote pauses the pool if total votes meet the configured pauseThreshold.
 await controller.vote(proposalIdx);
 ```
 

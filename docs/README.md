@@ -16,7 +16,7 @@ VinuFinance is a peer-to-pool lending protocol that allows:
 | -------------------- | ----------------------------------------------------------------------------------- |
 | **Zero Liquidation** | Borrowers are never liquidated - they can repay to reclaim collateral or forfeit it |
 | **Fixed Terms**      | All loans have predetermined duration and interest rates                            |
-| **Dynamic Interest** | Rates adjust automatically based on pool utilization                                |
+| **Dynamic Interest** | Rates depend on available liquidity above the minimum reserve                       |
 | **LP Rewards**       | Liquidity providers earn rewards in addition to interest                            |
 | **Governance**       | Token holders can vote on protocol decisions                                        |
 

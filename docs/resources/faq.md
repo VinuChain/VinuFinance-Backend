@@ -20,7 +20,7 @@ VinuFinance is a decentralized lending protocol on VinuChain that offers **Zero 
 
 ### Is VinuFinance audited?
 
-See [Audit Status](security.md#audit-status) for the checks this repository runs.
+The checks listed under [Audit Status](security.md#audit-status) do not establish an independent audit.
 
 ### What blockchain is VinuFinance on?
 

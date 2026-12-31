@@ -63,7 +63,7 @@ The system by which token holders vote on protocol decisions through the Control
 ## I
 
 ### Interest Rate
-The fee borrowers pay for loans. Determined by the dynamic rate model based on pool utilization.
+The fee borrowers pay for a loan. The pool averages the rates at the available liquidity before and after the loan.
 
 ## L
 
