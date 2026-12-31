@@ -39,7 +39,6 @@ jobs:
         run: node scripts/reconcile-legacy.test.mjs
 
       - name: Reconcile immutable legacy deployment
-        id: reconcile
         shell: bash
         run: |
           set +e
