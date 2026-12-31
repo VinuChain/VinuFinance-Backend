@@ -5154,7 +5154,6 @@ describe('test BasePool', function () {
                     minLiquidity: String(setup.minLiquidity),
                 })
 
-                await setTime(POOL_START)
                 await whitelistContract()
 
                 const [alice] = await newUsers([[LOAN_CCY_TOKEN, setup.tests[setup.tests.length - 1].liquidity]])
