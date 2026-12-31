@@ -39,10 +39,8 @@ jobs:
         run: node scripts/reconcile-legacy.test.mjs
 
       - name: Reconcile immutable legacy deployment
-        id: reconcile
         shell: bash
         run: |
-          printf 'GITHUB_SHA=%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/backend-github-sha.txt"
           set +e
           node scripts/reconcile-legacy.mjs --json --rpc-url "$LEGACY_RPC_URL" > "$RUNNER_TEMP/legacy-reconciliation.json" 2> "$RUNNER_TEMP/legacy-reconciliation.stderr"
           exit_code=$?
@@ -92,6 +90,12 @@ jobs:
             echo "::error::Legacy reconciliation failed with exit $exit_code; inspect the JSON and stderr artifacts."
             exit "$exit_code"
           fi
+
+      - name: Record backend revision
+        if: always()
+        shell: bash
+        run: |
+          printf 'GITHUB_SHA=%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/backend-github-sha.txt"
 
       - name: Upload reconciliation evidence
         if: always()
