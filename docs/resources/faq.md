@@ -178,8 +178,7 @@ See [Claiming: Troubleshooting](../guides/claiming.md#troubleshooting) for what 
 
 ### Where can I follow VinuFinance?
 
-The project's account on X is @VinuFinance. See the
-[introduction](../README.md) for the move to VinuSwap lending.
+The project's account on X is @VinuFinance.
 
 ### How do I report a bug?
 
@@ -188,7 +187,8 @@ For other bugs, open a [GitHub issue](https://github.com/VinuChain/VinuFinance-B
 
 ### Where can I see pool statistics?
 
-Check the frontend dashboard or query contracts directly:
+Query the pool contract directly.
+
 - `getPoolInfo()` - Pool parameters and totals
 - `getRateParams()` - Interest rate settings
 - `getLpInfo(address)` - Individual LP position
