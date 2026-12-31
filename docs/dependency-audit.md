@@ -6,7 +6,7 @@ advisory, including a summary whose advisory records are incomplete, and any
 audit that covered no dependencies. Lower severities are listed in the emitted
 report.
 
-As of 2026-12-29 both the production and full audits report 9 low, 0 moderate,
+As of 2026-12-31 both the production and full audits report 9 low, 0 moderate,
 0 high and 0 critical findings. All nine are for `elliptic`.
 To refresh this section:
 
@@ -47,7 +47,7 @@ tests can run.
 | Hardhat `solc>tmp` | 0.2.7 | compile and compiler alignment |
 | Hardhat `adm-zip` | 0.6.1 | compile and deployment rehearsal |
 | Hardhat Verify `undici` | 6.29.1 | network registration check |
-| Ethers provider `ws` | 8.23.3 | Hardhat and reconciler suites |
+| Ethers provider `ws` | 8.23.4 | Hardhat and reconciler suites |
 | `hardhat>mocha>minimatch` | 11.0.30 | Mocha CLI file exclusion |
 | `hardhat>mocha>glob` and `hardhat-gas-reporter>glob` | 15.0.19 | Mocha CLI discovery and gas report merging |
 
