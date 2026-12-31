@@ -2,6 +2,7 @@
 
 VinuFinance is moving to [VinuSwap lending](https://vinuswap.org/lend).
 The `vinufinance.io` and `vinufinance.app` domains are being retired.
+Existing loans and deposits stay in their current pool contracts. Loan expiry dates do not change.
 
 VinuFinance is a decentralized lending protocol on VinuChain that enables **Zero Liquidation Loans**: borrowers are never liquidated.
 

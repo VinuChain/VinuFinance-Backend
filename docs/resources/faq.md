@@ -133,7 +133,7 @@ Any ERC20 token can be used for loan currency or collateral. However, tokens sho
 
 ### Is there a frontend?
 
-VinuFinance is moving to [VinuSwap lending](https://vinuswap.org/lend). You can also interact directly with the contracts.
+VinuFinance is moving to [VinuSwap lending](https://vinuswap.org/lend). Existing loans and deposits stay in their current pool contracts. Loan expiry dates do not change. You can also interact directly with the contracts.
 
 ## Troubleshooting
 
